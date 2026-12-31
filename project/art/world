@@ -1,0 +1,38 @@
+priv fn rock(c:Cast,mut s:bloodshot.Scene3D,h:bloodshot.Transform3D,r:f32) {
+ s.instance(c.chip,h.scaled(r*1.2,r,r),coat(.47,.125,.059))
+ s.instance(c.chip,h.compose(at(.24*r,.29*r,0).yaw(.63)).scaled(r*.9,r*.86,r*.91),coat(.73,.256,.109))
+ s.instance(c.chip,h.compose(at(-.47*r,.41*r,.06*r).yaw(.13)).scaled(r*.67,r*.54,r*.82),coat(.98,.459,.22))
+}
+priv fn pod(c:Cast,mut s:bloodshot.Scene3D,h:bloodshot.Transform3D,t:f32,fire:f32) {
+ orb(h,0,0,0,1,1.39,1,ink())
+ for j in 0..8 {
+ let a=j.to_f32()*.7854
+ let d=h.yaw(a)
+ orb(d,0,-.12,.724,.369,1.21,.354,if j%2u64==0u64 {shine(.39,.062,.284)} else {shine(.368,.38,.521)})
+ orb(d,0,.028,1.063,.086,.624,.031,acid())
+ spike(d.point(p(0,.46,.77)),d.point(p(0,1.82,1.27)),.222,ink())
+ if fire>.01 {
+ spike(d.point(p(0,.96,.565)),d.point(p(0,1.5+fire*(2.6+sin(a*4+t*27)),.702)),.294,glow(5,.277,.01))
+ }}
+ ring(h,1.105,gold())
+ orb(h,0,-1.11,0,.685,.413,.685,ink())
+ if fire>.01 {spike(h.point(p(0,.73,0)),h.point(p(0,1.72+fire*4,0)),.727,glow(6,2,.18))}
+}
+priv fn blast(c:Cast,mut s:bloodshot.Scene3D,a:bloodshot.V3,b:bloodshot.V3,t:f32) {
+ rod(a,b,.093,ice())
+ spark(a,b,t,.048)
+ for j in 0..9 {
+ let f=j.to_f32()
+ let u=f/9+.04*sin(21*t)
+ ring(bloodshot.Transform3D.align_y(a.lerp(b,u),b.sub(a)),.261+.131*sin(15*t-f),glow(.45,.207,5))
+ }
+ bead(b,.257,ice())
+}
+priv fn dust(c:Cast,mut s:bloodshot.Scene3D,h:bloodshot.Transform3D,u:f32,r:f32) {
+ if u>0 && u<1 {
+ for j in 0..44 {
+ let f=j.to_f32()
+ let d=h.yaw(f*2.4)
+ let a=u*r*(2+.9*sin(f))
+ s.instance(c.chip,d.compose(at(a,r*(.26+2*u*(1-u)*(1.3+cos(f))),0)).scaled(r*.41*(1-u),r*.5*(1-u),r*.5*(1-u)),coat(.937,.52,.263))
+ }}}

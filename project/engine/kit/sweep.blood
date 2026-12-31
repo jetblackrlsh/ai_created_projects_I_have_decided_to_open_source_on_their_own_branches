@@ -1,0 +1,9 @@
+namespace kit
+
+/// A blade from `base` to `tip` in metres from the joint, along the axes of `held`.
+pub struct Sweep { pub by: Actor, pub joint: str, pub base: Vec3, pub tip: Vec3, pub color: Color, pub bright: f32 }
+
+/// Call in every picture. Only a quick swing leaves light. A movement of the figure as a whole doesn't count.
+pub fn Picture.sweep(mut p: Picture, by: Actor, joint: str, base: Vec3, tip: Vec3, color: Color, bright: f32) {
+    p.sweeps.push(Sweep { by: by.clone(), joint: joint.clone(), base, tip, color, bright })
+}

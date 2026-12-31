@@ -1,0 +1,54 @@
+namespace game
+test "lost stage retains checkpoint score only" {
+ let g=Play {stage:3,hp:0,state:.Lost,bank:1550,points:2400}
+ reset(mut g)
+ assert g.stage==3
+ assert g.hp==4
+ assert g.points==1550
+}
+test "a shot in the wrong lane misses" {
+ let g=Play {state:.Playing,z:2.62,lane:2.62,phase:130,slash:16}
+ let s=kit.Sound.new(registered())
+ fight(mut g,kit.Input {},mut s)
+ assert g.hp==3
+}
+test "a pod requires the correct lane" {
+ let g=Play {stage:4,state:.Playing}
+ let s=kit.Sound.new(registered())
+ let fire=kit.Input {now:kit.Moves {held:kit.holding([4])}}
+ fight(mut g,fire,mut s)
+ assert g.kills==0
+ g.z=goal(g)
+ g.lane=g.z
+ g.cool=0
+ fight(mut g,fire,mut s)
+ assert g.kills==1 && g.cells==1 && g.debris
+}
+test "charged wave only fires after sustained charge and leaves debris" {
+ let g=Play {stage:4,state:.Playing,wave:2,cells:2}
+ let s=kit.Sound.new(registered())
+ let power=kit.Input {now:kit.Moves {held:kit.holding([5])}}
+ for j in 0..35 {fight(mut g,power,mut s)}
+ assert g.charge==35 && g.kills==0
+ fight(mut g,power,mut s)
+ assert g.cells==0 && g.kills==3 && g.waves==1 && g.debris
+}
+test "debris damages only at contact in a hazardous lane" {
+ let g=Play {stage:4,state:.Playing,debris:true,wave:2,phase:82,z:2.62,lane:2.62}
+ let s=kit.Sound.new(registered())
+ fight(mut g,kit.Input {},mut s)
+ assert g.hp==4
+ fight(mut g,kit.Input {},mut s)
+ assert g.hp==3
+ g.z=0.0
+ g.lane=0.0
+ g.phase=83
+ fight(mut g,kit.Input {},mut s)
+ assert g.hp==3 && g.evades==1
+}
+test "letting go early cancels charge without spending energy" {
+ let g=Play {stage:4,state:.Playing,wave:2,cells:2,charge:35}
+ let s=kit.Sound.new(registered())
+ fight(mut g,kit.Input {},mut s)
+ assert g.charge==0 && g.cells==2 && g.kills==0
+}

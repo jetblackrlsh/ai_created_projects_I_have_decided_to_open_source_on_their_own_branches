@@ -1,0 +1,226 @@
+/// Surfaces in world metres. Ask again for each picture, even when time goes backwards.
+namespace figure
+
+@derive(Copy)
+pub enum Floor {
+    Plane { place: model.Vec3, up: model.Vec3 }
+    Box { middle: model.Vec3, half: model.Vec3, yaw: f32 }
+    Drum { middle: model.Vec3, radius: f32, half: f32 }
+    Ball { middle: model.Vec3, radius: f32 }
+    /// A box turned any way, such as a ramp.
+    Slab { middle: model.Vec3, half: model.Vec3, turn: model.Quat }
+    /// A cylinder turned any way, such as a fallen trunk; its own axis is y. `round`: with half a ball on each end.
+    Rod { middle: model.Vec3, radius: f32, half: f32, turn: model.Quat, round: bool }
+}
+
+fn Floor.under(s: Floor, p: model.Vec3) -> Option<(f32, model.Vec3)> {
+    let vertical = model.Vec3 { y: 1.0 }
+    match s {
+        .Plane { place, up } => {
+            if !(up.y > 0.0001 && is_way(up)) { return .None }
+            .Some((p.y + place.minus(p).dot(up) / up.y, up.normalized()))
+        }
+        .Box { middle, half, yaw } => {
+            let d = p.minus(middle)
+            let (c, t) = (yaw.cos(), yaw.sin())
+            if (d.x * c - d.z * t).abs() > half.x || (d.z * c + d.x * t).abs() > half.z { return .None }
+            .Some((middle.y + half.y, vertical))
+        }
+        .Drum { middle, radius, half } => {
+            let d = p.minus(middle)
+            if d.x * d.x + d.z * d.z > radius * radius { return .None }
+            .Some((middle.y + half, vertical))
+        }
+        .Ball { middle, radius } => {
+            let d = p.minus(middle)
+            let h = radius * radius - d.x * d.x - d.z * d.z
+            if !(h > 0.0) { return .None }
+            d.y = h.sqrt()
+            .Some((middle.y + d.y, d.normalized()))
+        }
+        .Slab { middle, half, turn } => {
+            // where the upright line through the sole leaves the box
+            let (from, way) = (turn.inverse().turned(p.minus(middle)), turn.inverse().turned(vertical))
+            let (enters, leaves, face) = (-std.f32.MAX, std.f32.MAX, vertical)
+            let axes = [(from.x, way.x, half.x, model.Vec3 { x: 1.0 }), (from.y, way.y, half.y, vertical), (from.z, way.z, half.z, model.Vec3 { z: 1.0 })]
+            for (at, goes, wide, axis) in axes {
+                if goes.abs() < 0.000001 { if at.abs() > wide { return .None } ; continue }
+                let side: f32 = if goes > 0.0 { 1.0 } else { -1.0 }
+                enters = std.f32.max(enters, (-wide * side - at) / goes)
+                let out = (wide * side - at) / goes
+                if out < leaves { leaves = out ; face = axis.times(side) }
+            }
+            if !(enters <= leaves && leaves < std.f32.MAX) { return .None }
+            .Some((p.y + leaves, turn.turned(face)))
+        }
+        .Rod { middle, radius, half, turn, round } => {
+            let (d, axis) = (p.minus(middle), turn.turned(vertical))
+            let best: Option<(f32, model.Vec3)> = .None
+            // the side between its ends
+            let (off, rise) = (d.minus(axis.times(d.dot(axis))), vertical.minus(axis.times(axis.y)))
+            let (a, b) = (rise.dot(rise), off.dot(rise))
+            let h = b * b - a * (off.dot(off) - radius * radius)
+            if a > 0.000001 && h > 0.0 {
+                let t = (h.sqrt() - b) / a
+                if (d.dot(axis) + t * axis.y).abs() <= half { best = .Some((t, off.plus(rise.times(t)))) }
+            }
+            for side in [-1.0f32, 1.0] {
+                let n = axis.times(side)
+                if round {
+                    let e = d.minus(n.times(half))
+                    let k = radius * radius - e.x * e.x - e.z * e.z
+                    if !(k > 0.0) { continue }
+                    let t = k.sqrt() - e.y
+                    if best is .Some((high, _)) { if high >= t { continue } }
+                    best = .Some((t, e.plus(vertical.times(t))))
+                } else if n.y > 0.000001 {
+                    let t = (half - d.dot(n)) / n.y
+                    let q = d.plus(vertical.times(t))
+                    if q.minus(n.times(half)).length() > radius { continue }
+                    if best is .Some((high, _)) { if high >= t { continue } }
+                    best = .Some((t, n))
+                }
+            }
+            let .Some((t, up)) = best else { return .None }
+            if !is_way(up) { return .None }
+            .Some((p.y + t, up.normalized()))
+        }
+    }
+}
+
+priv fn below(floors: [Floor], at: model.Vec3, base: f32, limit: f32) -> (f32, model.Vec3) {
+    let (high, up) = (-std.f32.MAX, model.Vec3 { y: 1.0 })
+    for s in floors {
+        let .Some((y, n)) = s.under(at) else { continue }
+        if (y - base).abs() <= limit && y > high { high = y ; up = n }
+    }
+    (if high < base - limit { base } else { high }, up)
+}
+
+/// A sole straddling a change of incline sees some of each face. Averaging the
+/// normals leaves the height at the contact point alone, including on stairs.
+fn sole_up(floors: [Floor], at: model.Vec3, base: f32, limit: f32, ahead: model.Vec3, up: model.Vec3) -> model.Vec3 {
+    if floors.len() < 2 { return up }
+    let sum = up
+    for i in 1..5u32 {
+        let d = ahead.times(i.to_f32() * 0.25)
+        let (_, front) = below(floors, at.plus(d), base, limit)
+        let (_, back) = below(floors, at.minus(d), base, limit)
+        sum = sum.plus(front).plus(back)
+    }
+    sum.normalized()
+}
+
+/// The hips follow the lowest sole, within three tenths of a leg. A foot in the air samples ahead and behind too.
+fn Figure.on_ground(mut f: Figure, b: Body, feet: Feet, floors: [Floor]) {
+    let size = f.sized()
+    if floors.is_empty() || feet.mark != b.mark || feet.legs.is_empty() || !(size > 0.000001) { return }
+    let base = f.stood().y + feet.low * size
+    let drop = 0.0f32
+    let targets: Vec<(model.Vec3, model.Quat)> = []
+    for leg in feet.legs {
+        let sole = leg.at(f.places)
+        let at = f.stands().point(sole)
+        let long = spot_of(f.places[leg.hip]).minus(sole).length()
+        let limit = 0.45 * long * size
+        let (y, up) = below(floors, at, base, limit)
+        let lift = std.f32.max(sole.y - feet.low, 0.0)
+        let down = part((0.05 - lift / feet.tall) / 0.015)
+        let high = y
+        // Ease up to higher treads before reaching their edge. A ramp already rises continuously.
+        let moving = part((lift / feet.tall - 0.005) / 0.012)
+        if moving > 0.0 {
+            let span = 0.51 * long * size
+            for floor in floors {
+                let .Box { middle, half, yaw } = floor else { continue }
+                let h = middle.y + half.y
+                if h <= y || (h - base).abs() > limit { continue }
+                let d = at.minus(middle)
+                let (c, t) = (yaw.cos(), yaw.sin())
+                let dx = std.f32.max((d.x * c - d.z * t).abs() - half.x, 0.0)
+                let dz = std.f32.max((d.z * c + d.x * t).abs() - half.z, 0.0)
+                let distance = (dx * dx + dz * dz).sqrt()
+                let w = part(1.0 - distance / span)
+                let clear = part(1.0 - distance / (0.34 * long * size))
+                high = std.f32.max(high, y + (h - y) * (w * (1.0 - down) + clear * down) * moving)
+            }
+        }
+        let wanted = sole
+        wanted.y = feet.low + (high - base) / size + lift * (1.0 - down)
+        let ahead = f.turned().turned(f.fronts()).times(0.22 * long * size)
+        let normal = sole_up(floors, at, base, limit, ahead, up)
+        let tilt = within(model.arc(model.Vec3 { y: 1.0 }, f.turned().inverse().turned(normal)), 0.610865)
+        // The horizontal part of the stride uses some of the leg's reach too.
+        let hip = spot_of(f.places[leg.hip])
+        let end = spot_of(f.places[leg.ankle])
+        let delta = if leg.knee.is_some() { wanted.minus(model.Quat {}.slerp(tilt, down).turned(sole.minus(end))).minus(hip) } else { wanted.minus(hip) }
+        let reach = if leg.knee is .Some(k) {
+            let knee = spot_of(f.places[k])
+            hip.minus(knee).length() + end.minus(knee).length()
+        } else { hip.minus(end).length() + end.minus(sole).length() }
+        let spare = std.f32.min(reach * 0.022, (delta.x.abs() + delta.z.abs()) * 0.10)
+        let room = std.f32.max((reach - spare) * (reach - spare) - delta.x * delta.x - delta.z * delta.z, 0.0).sqrt()
+        let sink = std.f32.min((high - base) / size * down, delta.y + room)
+        drop = std.f32.min(drop, std.f32.max(-0.30 * long, sink))
+        targets.push((wanted, model.Quat {}.slerp(tilt, down)))
+    }
+    for i in 0..f.places.len() { f.places[i].m[7] += drop }
+    for i in 0..feet.legs.len() {
+        let leg = feet.legs[i]
+        let (wanted, tilt) = targets[i]
+        let (hip, ankle, sole) = (spot_of(f.places[leg.hip]), spot_of(f.places[leg.ankle]), leg.at(f.places))
+        let to = wanted.minus(tilt.turned(sole.minus(ankle)))
+        if leg.knee is .Some(k) {
+            let knee = spot_of(f.places[k])
+            if bend_leg(hip, knee, ankle, to, f.fronts()) is .Some(x) {
+                f.fold(b, leg.hip, k, x, 1.0)
+                let by = about_place(tilt.times(x.lower.inverse()), spot_of(f.places[leg.ankle]), x.tip)
+                let foot = b.model.branch(leg.ankle)
+                for j in leg.joints { if foot[j] { f.places[j] = by.times(f.places[j]) } }
+                continue
+            }
+        }
+        // Some rigs bind the shoe to the shin. The sole itself is then the end of the second bone.
+        if leg.knee.is_none() && leg.ankle != leg.hip {
+            if bend_leg(hip, ankle, sole, wanted, f.fronts()) is .Some(x) {
+                f.fold(b, leg.hip, leg.ankle, x, 1.0)
+                continue
+            }
+        }
+        let by = about_place(swing(sole.minus(hip), wanted.minus(hip), f.fronts()), hip, hip)
+        for j in leg.joints { f.places[j] = by.times(f.places[j]) }
+    }
+}
+
+/// As act, with soles found once per body.
+pub fn Figure.planted(mut f: Figure, b: Body, a: Act, feet: Feet) {
+    if f.mark != b.mark { return }
+    f.clips_of(b, a)
+    if !a.floors.is_empty() { f.grounded(b, a, feet) }
+    f.reaching(b, a.reaches)
+}
+
+/// A look or point now starts from the lowered hip. Turn the whole branch, keeping the leg bends.
+fn Figure.grounded(mut f: Figure, b: Body, a: Act, feet: Feet) {
+    if !(f.sized() > 0.000001) { return }
+    f.on_ground(b, feet, a.floors)
+    if a.gazes.is_empty() { return }
+    let up = model.Vec3 { y: 1.0 }
+    for i in 0..f.places.len() { for g in a.gazes {
+        if !(g.much > 0.0) || b.model.find_node(g.joint) != .Some(i) { continue }
+        let branch = b.model.branch(i)
+        let at = spot_of(f.places[i])
+        let way = f.turned().inverse().turned(g.to.minus(f.stood())).over(f.sized()).minus(at)
+        let q = model.Quat {}
+        if g.tip is .Some(name) {
+            let .Some(t) = b.model.find_node(name) else { continue }
+            if !branch[t] { continue }
+            q = within(swing(spot_of(f.places[t]).minus(at), way, up), g.most)
+        } else {
+            let .Some(rest) = b.back[i] else { continue }
+            q = glance(along(f.places[i], along(rest, f.fronts())), way, up, g.most)
+        }
+        let by = about_place(model.Quat {}.slerp(q, part(g.much)), at, at)
+        for j in i..branch.len() { if branch[j] { f.places[j] = by.times(f.places[j]) } }
+    } }
+}

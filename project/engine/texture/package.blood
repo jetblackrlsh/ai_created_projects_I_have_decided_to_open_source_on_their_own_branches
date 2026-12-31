@@ -1,0 +1,6 @@
+/// Background decoding of PNG and JPEG textures into mip chains ready for the GPU.
+Package {
+    name: "texture"
+    caps: []
+    deps: [Dep { name: "image", source: .Blood, caps: [] }]
+}

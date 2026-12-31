@@ -1,0 +1,66 @@
+/// The sounds that every game has, each made by numbers, and the few numbers that change them.
+///
+///     kit.about("Moon Race").sound("gate", kit.Tone { like: .Pass, pitch: 1.2, bright: 0.8 })
+///         .retune(.Hit, kit.Tone { like: .Hit, body: 0.9 })
+///
+/// Each has a body, a middle and air on top, and a little room around it. Loops join without a seam.
+/// The samples themselves are made in kit/plain, before the game needs them.
+namespace kit
+
+@derive(Copy, Eq, Show)
+pub enum Like {
+    /// Once: a push of the engine, a gate flown through, something that just missed, a blow, something breaks to pieces.
+    Boost
+    Pass
+    Near
+    Hit
+    Break
+    /// The end, one way or the other.
+    Win
+    Lose
+    /// Feet, and a button.
+    Step
+    Jump
+    Land
+    Click
+    /// Held, these go on for as long as they are asked for.
+    Engine
+    Wind
+    Sea
+    /// The game's own, in the order of `about`: `const GATE: u32 = 0`, `s.play(.Own(GATE), kit.How {})`.
+    Own(u32)
+}
+
+@derive(Copy, Eq, Show)
+pub struct Tone {
+    /// Has to be said, also in a retune: without it a hit would become some other sound.
+    pub like: Like
+    /// 1 as made, 2 an octave up.
+    pub pitch: f32 = 1.0
+    /// Times as long. A loop has its own length.
+    pub long: f32 = 1.0
+    /// 0 dull to 1 sharp.
+    pub bright: f32 = 0.5
+    /// How much lies below, 0 thin to 1 heavy.
+    pub body: f32 = 0.5
+    /// How much noise is in it.
+    pub rough: f32 = 0.5
+    /// 0 dry, 1 a hall. A loop has none.
+    pub room: f32 = 0.3
+    /// Another one of the same kind.
+    pub seed: u64 = 1
+}
+
+pub fn Like.name(l: Like) -> str {
+    match l {
+        .Boost => "boost", .Pass => "pass", .Near => "near", .Hit => "hit", .Break => "break", .Win => "win", .Lose => "lose"
+        .Step => "step", .Jump => "jump", .Land => "land", .Click => "click", .Engine => "engine", .Wind => "wind", .Sea => "sea"
+        .Own(_) => "own"
+    }
+}
+pub fn all_likes() -> [Like; 14] { [.Boost, .Pass, .Near, .Hit, .Break, .Win, .Lose, .Step, .Jump, .Land, .Click, .Engine, .Wind, .Sea] }
+/// Whether it goes on without an end.
+pub fn Like.goes_on(l: Like) -> bool { l == .Engine || l == .Wind || l == .Sea }
+
+/// Notes, which would be out of tune if they were a little higher each time.
+pub fn Like.is_tune(l: Like) -> bool { l == .Pass || l == .Win || l == .Lose || l == .Click || l.goes_on() }

@@ -1,0 +1,92 @@
+/// Jumping off walls, for a walker.
+///
+///     // in the struct `off_walls: kit.WallJump`, and in `start`: off_walls: kit.wall_jump()
+///     // every step, right after the hero's, with the same `pressed`:
+///     g.hero.step(want, i.pressed(JUMP), i.holds(JUMP), g.level)
+///     if g.off_walls.step(mut g.hero, i.pressed(JUMP), g.level) { s.play(.Jump, kit.How {}) }
+///
+/// A press in the air throws the walker up and away from a nearby wall. To jump again, land or jump from another solid
+/// that faces a different way. A turning wall is still one wall, and two blocks in a flat wall act as one.
+///
+/// Give it the solids it works on. Keep their order from step to step, as for the walker.
+namespace kit
+
+@derive(Copy, Eq, Show)
+pub struct WallJump {
+    /// How fast it goes up, and at least so fast away from the wall, metres a second. With a gravity of 24, 5.8 is 0.7 m high.
+    pub up: f32 = 5.8
+    /// World speed. A faster wall moving towards the walker can keep up with it.
+    pub away: f32 = 3.4
+    /// So many steps after leaving the wall a press still counts, and so many steps before reaching it.
+    pub late_steps: u32 = 7
+    pub early_steps: u32 = 7
+    /// Away from the wall of the last jump, level. In `step` it is told anew: for dust, or a camera that leans.
+    pub from: Vec3 = Vec3 {}
+    priv last: Option<u64> = .None
+    priv which: u64 = 0
+    priv wall: Vec3 = Vec3 {}
+    priv since_wall: u32 = LONG_AGO
+    priv since_press: u32 = LONG_AGO
+}
+
+/// A fresh set of jumps for one walker.
+pub fn wall_jump() -> WallJump { WallJump {} }
+
+/// So near counts as touching, metres.
+priv const WALL_GAP: f32 = 0.03
+/// Two walls that look the same way within about 11 degrees are one.
+priv const SAME_WALL: f32 = 0.98
+
+/// One step, right after the walker's. Says whether it jumped off a wall.
+pub fn WallJump.step(mut j: WallJump, mut hero: Walker, pressed: bool, solids: [Solid]) -> bool {
+    if hero.on_ground() {
+        j.last = .None
+        j.since_wall = LONG_AGO
+        j.since_press = LONG_AGO
+        return false
+    }
+    // the walker's own jump has taken this press
+    j.since_press = if hero.steer.jumped { LONG_AGO } else if pressed { 0 } else { later(j.since_press) }
+    if wall_beside(hero, solids) is .Some(contact) {
+        j.which = contact.0
+        j.wall = contact.1
+        j.since_wall = 0
+    } else { j.since_wall = later(j.since_wall) }
+    if j.since_press > j.early_steps || j.since_wall > j.late_steps { return false }
+    if j.since_press == LONG_AGO || j.since_wall == LONG_AGO { return false }
+    if j.last is .Some(last) {
+        if last == j.which || j.wall.dot(j.from) >= SAME_WALL { return false }
+    }
+    // A jump needs at least four centimetres above the walker's ball.
+    let radius = long(hero.radius)
+    if ray(hero.at.plus(UP.times(radius)), UP).first_ball(radius, solids, 0.04).is_some() { return false }
+    // along the wall it keeps its speed
+    let level = hero.steer.velocity.level()
+    let off = level.dot(j.wall)
+    let go = level.minus(j.wall.times(off)).plus(j.wall.times(off.max(long(j.away))))
+    hero.steer.velocity = vec3(go.x, long(j.up), go.z)
+    // it is as high however long the key is held, and the press isn't kept for the next landing
+    hero.steer.rising = false
+    hero.steer.since_press = LONG_AGO
+    hero.steer.since_ground = LONG_AGO
+    j.last = .Some(j.which)
+    j.from = j.wall
+    j.since_wall = LONG_AGO
+    j.since_press = LONG_AGO
+    true
+}
+
+/// The way out of the nearest upright side that the walker touches. The first of the list if two are equally near.
+priv fn wall_beside(hero: Walker, solids: [Solid]) -> Option<(u64, Vec3)> {
+    let radius = long(hero.radius)
+    let middle = hero.at.plus(UP.times(radius))
+    let best: Option<(u64, Vec3)> = .None
+    let gap = radius + WALL_GAP
+    for i in 0..solids.len() {
+        let n = solids[i].nearest(middle)
+        if !(n.far < gap) || n.normal.y.abs() > 0.3 { continue }
+        gap = n.far
+        best = .Some((i, n.normal.level().unit()))
+    }
+    best
+}

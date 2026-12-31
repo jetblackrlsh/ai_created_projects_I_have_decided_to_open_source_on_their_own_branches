@@ -1,0 +1,166 @@
+[
+  {
+    "src": "../inputs/Warp-Man - Mirror Match - Revised.mp4",
+    "start": 0,
+    "end": 156,
+    "out": "chapter0.mp4",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "6.500000",
+          "nb_frames": "156"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "6.500000",
+          "nb_frames": "306"
+        }
+      ],
+      "format": {
+        "duration": "6.500000"
+      }
+    }
+  },
+  {
+    "src": "../inputs/Warp-Man - Mirror Match - Revised.mp4",
+    "start": 156,
+    "end": 1140,
+    "out": "chapter1.mp4",
+    "fade_out": 0.2,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "41.000000",
+          "nb_frames": "984"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "41.000000",
+          "nb_frames": "1923"
+        }
+      ],
+      "format": {
+        "duration": "41.000000"
+      }
+    }
+  },
+  {
+    "src": "../inputs/Warp-Man - Mirror Match - Revised.mp4",
+    "start": 1140,
+    "end": 2364,
+    "out": "chapter2.mp4",
+    "fade_in": 0.08,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "51.000000",
+          "nb_frames": "1224"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "51.000000",
+          "nb_frames": "2392"
+        }
+      ],
+      "format": {
+        "duration": "51.000000"
+      }
+    }
+  },
+  {
+    "src": "../inputs/Warp-Man - Mirror Match - Revised.mp4",
+    "start": 2364,
+    "end": 2616,
+    "out": "chapter3.mp4",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "10.500000",
+          "nb_frames": "252"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "10.500000",
+          "nb_frames": "494"
+        }
+      ],
+      "format": {
+        "duration": "10.500000"
+      }
+    }
+  },
+  {
+    "src": "../inputs/Warp-Man - Mirror Match - Revised.mp4",
+    "start": 2616,
+    "end": 3732,
+    "out": "chapter4.mp4",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "46.500000",
+          "nb_frames": "1116"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "46.500000",
+          "nb_frames": "2181"
+        }
+      ],
+      "format": {
+        "duration": "46.500000"
+      }
+    }
+  },
+  {
+    "src": "../inputs/Warp-Man - Mirror Match - Revised.mp4",
+    "start": 3732,
+    "end": 3840,
+    "out": "chapter5.mp4",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "4.500000",
+          "nb_frames": "108"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "4.500000",
+          "nb_frames": "212"
+        }
+      ],
+      "format": {
+        "duration": "4.500000"
+      }
+    }
+  }
+]

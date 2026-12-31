@@ -1,0 +1,140 @@
+/// A limb of two bones that reaches for a place: an arm for a handle, a leg for the ground. Arithmetic only, all of it in one space, and nothing is
+/// kept from one picture to the next.
+namespace figure
+
+/// How a limb has to turn: `upper` about its root, `lower` about the middle joint, which is at `mid` then, with the tip at `tip`.
+@derive(Copy)
+struct LimbTurn { upper: model.Quat, lower: model.Quat, mid: model.Vec3, tip: model.Vec3 }
+
+/// So much of its length a limb gives freely; the rest it gives softly, and never all. So no knee snaps straight.
+priv const FREE: f32 = 0.95
+priv const MOST: f32 = 0.9995
+
+/// Brings the tip of the limb to `to`, or as near as it goes. `pole`: where the middle joint points, seen from the limb. Without one it bends as the clip has
+/// it, and goes over to `natural` the further the limb turns away from there, for the shortest turn tips an elbow over. None where a bone has no length.
+fn bend(root: model.Vec3, mid: model.Vec3, tip: model.Vec3, to: model.Vec3, pole: Option<model.Vec3>, natural: model.Vec3) -> Option<LimbTurn> {
+    solve_limb(root, mid, tip, to, pole, natural, true)
+}
+fn bend_leg(root: model.Vec3, mid: model.Vec3, tip: model.Vec3, to: model.Vec3, natural: model.Vec3) -> Option<LimbTurn> {
+    solve_limb(root, mid, tip, to, .None, natural, false)
+}
+priv fn solve_limb(root: model.Vec3, mid: model.Vec3, tip: model.Vec3, to: model.Vec3, pole: Option<model.Vec3>, natural: model.Vec3, soft: bool) -> Option<LimbTurn> {
+    let (up, low) = (mid.minus(root), tip.minus(mid))
+    if !is_way(up) || !is_way(low) { return .None }
+    let (a, b) = (up.length(), low.length())
+    let was = if is_way(tip.minus(root)) { tip.minus(root).normalized() } else { up.normalized() }
+    let want = to.minus(root)
+    let way = if is_way(want) { want.normalized() } else { was }
+    let distance = if is_way(want) { want.length() } else { 0.0f32 }
+    let far = if soft { given(distance, a, b) } else { distance.clamp((a - b).abs() + 0.00001 * std.f32.min(a, b), a + b) }
+
+    // to where it bends now; a straight limb hardly tells that, so a little of its natural way is always in it
+    let bent = across(up.over(a).plus(across(natural, was, natural).times(0.02)), was, natural)
+    let out = if pole is .Some(p) { across(p, way, natural) } else {
+        let turn = 1.0 - way.dot(was)
+        let own = part((turn - 0.25) / 0.75)
+        let carried = model.arc(was, way).turned(bent)
+        across(carried.times(1.0 - own).plus(across(natural, way, carried).times(own)), way, natural)
+    }
+    // how far along the way the middle joint stands, and how far beside it
+    let x = (a * a - b * b + far * far) / (2.0 * far)
+    let y = std.f32.max(a * a - x * x, 0.0).sqrt()
+    let elbow = way.times(x).plus(out.times(y))
+    let end = way.times(far)
+    let (hinge, now) = (was.cross(bent), way.cross(out))
+    .Some(LimbTurn { upper: hinged(up, hinge, elbow, now), lower: hinged(low, hinge, end.minus(elbow), now), mid: root.plus(elbow), tip: root.plus(end) })
+}
+/// How far a limb with bones of `a` and `b` goes when it should go `far`.
+priv fn given(far: f32, a: f32, b: f32) -> f32 {
+    let (whole, least) = (a + b, (a - b).abs() + 0.02 * std.f32.min(a, b))
+    let (free, rest) = (std.f32.max(FREE * whole, least), std.f32.max((MOST - FREE) * whole, 0.0))
+    if far <= free || !(rest > 0.0) { return std.f32.max(far, least) }
+    let over = std.f32.min(far - free, 1000.0 * whole)
+    free + rest * over / (rest + over)
+}
+/// What of `d` stands across `way`, one long; where nothing of it does, the same of `or`, and at last any way that does.
+priv fn across(d: model.Vec3, way: model.Vec3, fallback: model.Vec3) -> model.Vec3 {
+    for one in [d, fallback, model.Vec3 { z: -1.0 }, model.Vec3 { y: -1.0 }] {
+        let l = one.length()
+        if !(l > 0.000001 && l < 1000000000.0) { continue }
+        let flat = one.over(l).slide(way)
+        if flat.length() > 0.001 { return flat.normalized() }
+    }
+    model.Vec3 { x: 1.0 }
+}
+/// The turn that brings a bone from `from` to `now` and the axis it bends about from `axis` to `hinge`: so nothing twists it.
+priv fn hinged(from: model.Vec3, axis: model.Vec3, now: model.Vec3, hinge: model.Vec3) -> model.Quat {
+    let (a, n) = (from.normalized(), now.normalized())
+    let q = if a.dot(n) < -0.9 {
+        let across_axis = across(hinge, a, axis).cross(a)
+        model.arc(across_axis, n).times(model.arc(a, across_axis)).normalized()
+    } else { model.arc(a, n) }
+    let (was, after) = (q.turned(axis.slide(a)), hinge.slide(n))
+    if !is_way(was) || !is_way(after) { return q }
+    let half = 0.5 * std.f32.atan2(was.cross(after).dot(n), was.dot(after))
+    model.Quat { x: n.x * half.sin(), y: n.y * half.sin(), z: n.z * half.sin(), w: half.cos() }.times(q).normalized()
+}
+/// To where an elbow points by itself when the hand goes `way`, both seen by one who looks to +z. Ahead it hangs down and a little out, over the head it stands
+/// ahead, at the side back. Only straight behind the back nothing tells it. `side`: 1 for an arm at +x, -1 for one at -x.
+fn elbow_way(way: model.Vec3, side: f32) -> model.Vec3 {
+    if !is_way(way) { return model.Vec3 { y: -1.0 } }
+    model.arc(model.Vec3 { x: 0.3 * side, z: 1.0 }.normalized(), way.normalized()).turned(model.Vec3 { x: 0.33 * side, y: -1.0, z: -0.099 })
+}
+
+/// A tip at a place in the world, or at an offset in metres on another joint (in the file's axes at rest).
+pub struct Reach { pub root: str, pub tip: str, pub to: model.Vec3, pub on: Option<str> = .None, pub pole: Option<model.Vec3> = .None, pub much: f32 = 1.0 }
+
+/// Pick the joint nearest halfway along the chain, passing over twist joints.
+fn middle_of(b: Body, places: [model.Affine], root: u64, tip: u64) -> Option<u64> {
+    let (n, total) = (tip, 0.0f32)
+    while n != root {
+        let .Some(p) = b.model.nodes[n].parent else { return .None }
+        total += spot_of(places[p]).minus(spot_of(places[n])).length()
+        n = p
+    }
+    let (best, far, off): (Option<u64>, f32, f32) = (.None, 0.0, total)
+    n = tip
+    while n != root {
+        let .Some(p) = b.model.nodes[n].parent else { return .None }
+        far += spot_of(places[p]).minus(spot_of(places[n])).length()
+        let d = (far - 0.5 * total).abs()
+        if p != root && d < off { best = .Some(p) ; off = d }
+        n = p
+    }
+    best
+}
+fn about_place(q: model.Quat, from: model.Vec3, to: model.Vec3) -> model.Affine {
+    model.Trs { turn: q, move_by: to.minus(q.turned(from)) }.to_affine()
+}
+fn Figure.fold(mut f: Figure, b: Body, root: u64, joint: u64, change: LimbTurn, much: f32) {
+    let (at, mid) = (spot_of(f.places[root]), spot_of(f.places[joint]))
+    let upper = about_place(model.Quat {}.slerp(change.upper, much), at, at)
+    let lower = about_place(model.Quat {}.slerp(change.lower, much), mid, upper.point(mid))
+    let (all, end) = (b.model.branch(root), b.model.branch(joint))
+    for j in root..all.len() {
+        if all[j] { let by = if end[j] { lower } else { upper } ; f.places[j] = by.times(f.places[j]) }
+    }
+}
+
+fn Figure.reaching(mut f: Figure, b: Body, reaches: [Reach]) {
+    if reaches.is_empty() || !(f.sized() > 0.000001) { return }
+    let front = facing(f.front)
+    for attached in [false, true] { for r in reaches {
+        if r.on.is_some() != attached || !(r.much > 0.0) { continue }
+        let (.Some(root), .Some(tip)) = (b.model.find_node(r.root), b.model.find_node(r.tip)) else { continue }
+        let .Some(joint) = middle_of(b, f.places, root, tip) else { continue }
+        let world = r.to
+        if r.on is .Some(name) {
+            let .Some(k) = b.model.find_node(name) else { continue }
+            if b.model.branch(root)[k] { continue }
+            let held = f.holds(b, b.joint(name))
+            world = spot_of(held).plus(along(held, r.to).over(f.sized()))
+        }
+        let to = f.turned().inverse().turned(world.minus(f.stood())).over(f.sized())
+        let at = spot_of(f.places[root])
+        let side: f32 = if front.inverse().turned(at).x < 0.0 { -1.0 } else { 1.0 }
+        let natural = front.turned(elbow_way(front.inverse().turned(to.minus(at)), side))
+        let .Some(x) = bend(at, spot_of(f.places[joint]), spot_of(f.places[tip]), to, r.pole, natural) else { continue }
+        f.fold(b, root, joint, x, part(r.much))
+    } }
+}

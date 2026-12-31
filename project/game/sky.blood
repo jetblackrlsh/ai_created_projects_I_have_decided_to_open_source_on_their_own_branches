@@ -1,0 +1,206 @@
+namespace game
+fn trio(g:Play)->bool {g.wave%3==2}
+fn track(j:u32)->f32 {(j.to_f32()-1.0)*2.62}
+fn track_id(z:f32)->u32 {if z< -1.31 {0} else if z>1.31 {2} else {1}}
+fn group_mask(g:Play)->u32 {if trio(g) {7} else {1u32<<track_id(goal(g))}}
+fn pod_time(g:Play)->u32 {148-g.wave*4}
+fn shard_time(g:Play)->u32 {90-g.wave*3}
+fn enemy_x(g:Play)->f32 {6.12-8.68*g.phase.to_f32()/pod_time(g).to_f32()}
+fn rubble(g:Play,j:u32)->bool {
+ if trio(g) {j!=(g.wave/3+1)%3} else {j==track_id(goal(g))}
+}
+fn sky_step(mut g:Play,i:kit.Input,mut s:kit.Sound) {
+ if g.laser>0 {g.laser-=1}
+ if g.surge>0 {g.surge-=1}
+ if g.cool>0 {g.cool-=1}
+ if g.debris {
+  let limit=shard_time(g)
+  if g.phase==limit-36 {cue(mut s,3)}
+  if g.phase==limit {
+   let safe=true
+   for j in 0..3u32 {
+    if rubble(g,j) && (g.z-track(j)).abs()<1.03 {safe=false}
+   }
+   if safe {g.evades+=1 ; g.points+=75 ; cue(mut s,5)}
+   else {result(mut g,mut s,false,false)}
+  }
+  if g.phase>=limit+16 {
+   g.wave+=1
+   g.debris=false
+   g.phase=0
+   g.gone=0
+   g.good=false
+   if g.wave==total(4) {
+    g.clear=80
+    g.points+=g.hp*250
+    s.play(.Win,kit.How {loud:0.48})
+   }
+  }
+  return
+ }
+ let group=group_mask(g)
+ let can=trio(g) && g.cells==2
+ let winding=can && i.holds(5)
+ if winding {
+  if g.charge==0 {cue(mut s,9)}
+  g.charge+=1
+ } else {g.charge=0}
+ let strong=g.charge>=36
+ let firing= !winding && g.cool==0 && (i.pressed(4) || i.holds(4))
+ if strong || firing {
+  g.impact=enemy_x(g)
+  g.aimZ=g.z
+  g.cool=13
+  g.laser=10
+  g.blast=0
+  if strong {
+   g.cells=0
+   g.surge=23
+   g.charge=0
+   g.waves+=1
+   cue(mut s,10)
+  } else {s.play(.Own(2),kit.How {loud:0.47})}
+  for j in 0..3u32 {
+   let bit=1u32<<j
+   if (group & bit)!=0 && (g.gone & bit)==0 && (strong || (g.z-track(j)).abs()<0.88) {
+    g.gone|=bit
+    g.blast|=bit
+    g.kills+=1
+    g.chain+=1
+    g.points+=150+25*std.num.min(g.chain,10u32)
+    if !strong {g.cells=std.num.min(2u32,g.cells+1)}
+   }
+  }
+  if g.blast!=0 {
+   g.flash=12
+   cue(mut s,4)
+   if strong {g.points+=350}
+  }
+  if g.gone==group {
+   g.phase=0
+   g.debris=true
+   g.good=true
+   return
+  }
+ }
+ if g.phase==pod_time(g)-42 {cue(mut s,3)}
+ if g.phase>=pod_time(g) {
+  result(mut g,mut s,false,false)
+  g.phase=0
+  g.charge=0
+ }
+}
+fn sky_auto(g:Play)->u32 {
+ let held:u32=0
+ let target=goal(g)
+ if g.debris {
+  if trio(g) {target=track((g.wave/3+1)%3)}
+  else {target=if goal(g)==0.0 {2.62f32} else {0.0}}
+ } else if trio(g) {held=kit.holding([5])}
+ else if g.phase>=39 {held=kit.holding([4])}
+ if g.phase>=10 && (g.lane-target).abs()>0.1 && g.delay==0 {held|=kit.holding([if g.lane>target {0u32} else {1u32}])}
+ held
+}
+fn sky_draw(g:Play,mut p:kit.Picture,t:f32) {
+ let x= -3.64f32
+ let power=g.charge.to_f32()/36.0
+ let wave=g.surge.to_f32()/23.0
+ let punch=if g.laser>0 {1.0f32} else {power*0.6}
+ let y=0.5+0.09*(t*4.0).sin()
+ p.camera=kit.camera(v(0.0,8.77+wave*0.19*(t*77.0).cos(),13.7+0.56*wave),v(0.06*g.hit.to_f32()*(t*54.0).sin(),1.08,0.0),40.0-1.7*power)
+ fighter(mut p,0,x,g.z,t,y,punch,0.91)
+ let fist=v(x+1.25,1.78+y,g.z+0.32)
+ for j in 0..3u32 {
+  let z=track(j)
+  let hot=g.debris && rubble(g,j)
+  let c=if hot {0xFF3728u32} else if g.debris {0x57FFE1u32} else {0x5972BEu32}
+  for i in 0..10 {
+   let u=i.to_f32()*1.45-6.9
+   ray(mut p,v(u,0.14,z-1.08),v(u+1.09,0.14,z-1.08),0.052,c)
+  }
+  if g.clear==0 && g.state!=.Won {
+   let bit=1u32<<j
+   let target=(group_mask(g) & bit)!=0 && (g.gone & bit)==0
+   if target && !g.debris {
+    let pos=v(enemy_x(g),1.67,z)
+    obj(mut p,4,pos,rz(-1.57).then(kit.turn_about(v(1.0,0.0,0.0),t*2.11+z)),0.94)
+    ray(mut p,pos.plus(v(0.77,0.0,0.0)),pos.plus(v(2.5+0.28*(t*33.0).cos(),0.0,0.0)),0.43,0xFF7629)
+    let locked=(g.z-z).abs()<0.88
+    p.ring(v(x,0.13,z),kit.Turn {},0.82,0.066,kit.rgb(if locked {0x99FF32} else {0x31DAFF}),1.91)
+    if locked {p.ring(pos,kit.turn_about(v(1.0,0.0,0.0),1.57),1.14,0.041,kit.rgb(0x90FF50),1.8)}
+   }
+   if hot {
+    let u=g.phase.to_f32()/shard_time(g).to_f32()
+    let px=g.impact-(g.impact-x)*u
+    if u<=1.0 {
+     ray(mut p,v(x,0.27,z),v(g.impact+0.55,0.27,z),0.118,0xFF282D)
+     p.ring(v(x,0.17,z),kit.Turn {},0.81,0.092,kit.rgb(0xFF3523),2.1)
+    }
+    for h in 0..5 {
+     let l=h.to_f32()
+     let pos=v(px+0.23*l,1.62+0.51*(t*6.2+l*2.1).cos(),z+0.43*(l*8.0+t*6.0).sin())
+     obj(mut p,5,pos,yaw(t*6.0+l).then(rz(l+5.0*t)),0.43-0.056*l)
+     ray(mut p,pos,pos.plus(v(0.97,0.05,0.0)),0.17,0xFF491A)
+     orb(mut p,pos.plus(v(-0.16,0.15,0.0)),0.13,0xFF8638)
+    }
+   }
+   if (g.blast & bit)!=0 && (g.laser>0 || wave>0.0) {
+    let origin=v(g.impact,1.67,z)
+    let r=1.0-wave.max(g.laser.to_f32()/10.0)
+    for h in 0..17 {
+     let l=h.to_f32()*2.4
+     let dir=v(l.sin(),l.cos(),(l*3.1).cos()).times(0.44+1.73*r)
+     ray(mut p,origin.plus(dir.times(r)),origin.plus(dir),0.16*(1.0-r),if h%2==0 {0xFFE66D} else {0xFF5636})
+    }
+    orb(mut p,origin,1.29*(1.0-r),0xFFBC3E)
+   }
+  }
+ }
+ if power>0.0 {
+  orb(mut p,fist,0.21+0.77*power,0x70EEFF)
+  for h in 0..3 {
+   p.ring(fist,yaw(t*7.0).then(rz(h.to_f32()+t*5.3)),0.4+power*0.84,0.047,kit.rgb(0xA576FF),3.1)
+  }
+ }
+ if wave>0.0 {
+  let radius=1.0-wave
+  for h in 0..3 {
+   let d=h.to_f32()
+   let pos=v(g.impact+radius*5.0-d*1.89,1.71,0.0)
+   p.ring(pos,rz(1.38),3.46+radius*1.21,0.054+wave*0.105,kit.rgb(if h==1 {0xBC70FF} else {0x36E8FF}),3.1)
+   ray(mut p,pos.plus(v(0.0,0.0,-3.8)),pos.plus(v(0.0,0.0,3.8)),wave*0.33,0x91EAFF)
+  }
+ }
+ if g.laser>0 {
+  let muzzle=v(x+1.23,y+1.84,g.aimZ)
+  let size=g.laser.to_f32()/10.0
+  for j in 0..3u32 {
+   if wave>0.0 || j==1 {
+    let target=v(if g.blast==0 {7.0} else {g.impact},1.67,if wave>0.0 {track(j)} else {g.aimZ})
+    ray(mut p,muzzle,target,0.39*size,0x24D9FF)
+    ray(mut p,muzzle,target,0.11*size,0xE8FFFF)
+    orb(mut p,muzzle,0.57*size,0x4DDEFF)
+   }
+  }
+ }
+}
+fn sky_hud(g:Play,mut w:kit.Words) {
+ let dark=kit.rgb(0x090D24)
+ let mint=kit.rgb(0xA4FF54)
+ let cyan=kit.rgb(0x5BEAFF)
+ let red=kit.rgb(0xFF7955)
+ let ready=g.cells==2
+ let msg=if g.clear>0 {"SKY SECURED"} else if g.hit>0 {"HIT   /   -1"} else if g.debris {
+  if g.phase>=shard_time(g) {"CLEAR"} else if trio(g) {
+   if !rubble(g,0) {"DEBRIS   /   GO TOP"} else if !rubble(g,1) {"DEBRIS   /   GO MID"} else {"DEBRIS   /   GO LOW"}
+  } else if rubble(g,0) {"DEBRIS   /   LEAVE TOP"} else if rubble(g,1) {"DEBRIS   /   LEAVE MID"} else {"DEBRIS   /   LEAVE LOW"}
+ } else if trio(g) && ready {"HOLD J   /   WARP WAVE"} else if trio(g) {"FIRE ACROSS ALL LANES"} else if goal(g)< -1.0 {"BLAST   /   TOP"} else if goal(g)>1.0 {"BLAST   /   LOW"} else {"BLAST   /   MID"}
+ let c=if g.hit>0 || g.debris && g.phase<shard_time(g) {red} else if ready {mint} else {cyan}
+ w.box(.Top,0.0,80.4,79.0,11.65,0.25,dark)
+ w.text(.Top,0.0,81.36,3.47,c,msg)
+ w.text(.Top,-25.4,87.21,2.39,cyan,"PODS  ${g.kills}/20")
+ w.text(.Top,23.6,87.21,2.39,mint,if g.charge>0 {"CHARGING"} else if ready {"WAVE READY"} else {"POWER  ${g.cells}/2"})
+ w.bar(.Top,0.0,87.7,22.0,1.43,if g.charge>0 {g.charge.to_f32()/36.0} else {g.cells.to_f32()*0.5},mint)
+ w.box(.Top,0.0,93.0,92.0,4.95,0.0,dark)
+ w.text(.Top,0.0,93.8,2.35,kit.rgb(0xFFFCED),"W / S   DODGE     SPACE   BLAST     HOLD J   WAVE     R   RETRY")
+}

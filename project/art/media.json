@@ -1,0 +1,40 @@
+[
+  {
+    "src": "../inputs/Warp-Man - Mirror Match - Revised.mp4",
+    "start": 0,
+    "end": 156,
+    "out": "chapter0.mp4"
+  },
+  {
+    "src": "../inputs/Warp-Man - Mirror Match - Revised.mp4",
+    "start": 156,
+    "end": 1140,
+    "out": "chapter1.mp4",
+    "fade_out": 0.2
+  },
+  {
+    "src": "../inputs/Warp-Man - Mirror Match - Revised.mp4",
+    "start": 1140,
+    "end": 2364,
+    "out": "chapter2.mp4",
+    "fade_in": 0.08
+  },
+  {
+    "src": "../inputs/Warp-Man - Mirror Match - Revised.mp4",
+    "start": 2364,
+    "end": 2616,
+    "out": "chapter3.mp4"
+  },
+  {
+    "src": "../inputs/Warp-Man - Mirror Match - Revised.mp4",
+    "start": 2616,
+    "end": 3732,
+    "out": "chapter4.mp4"
+  },
+  {
+    "src": "../inputs/Warp-Man - Mirror Match - Revised.mp4",
+    "start": 3732,
+    "end": 3840,
+    "out": "chapter5.mp4"
+  }
+]

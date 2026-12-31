@@ -1,0 +1,227 @@
+# Written by orc play --auto
+seed 1
+level medium
+hold begin 1
+wait 1
+hold begin 1
+wait 120
+hold strike 1
+wait 47
+hold up 1
+wait 80
+hold strike 1
+wait 47
+hold down 1
+wait 16
+hold down 1
+wait 61
+hold strike 1
+wait 47
+hold up 1
+wait 76
+hold strike 1
+wait 47
+hold down 1
+wait 74
+hold strike 1
+wait 47
+hold up 1
+wait 16
+hold up 1
+wait 55
+hold strike 1
+wait 47
+hold down 1
+wait 70
+hold strike 1
+wait 47
+hold up 1
+wait 68
+hold strike 1
+wait 47
+hold down 1
+wait 66
+hold strike 1
+wait 119
+hold begin 1
+wait 9
+hold down 1
+wait 95
+hold strike 1
+wait 47
+hold up 1
+wait 16
+hold up 1
+wait 38
+hold jump 1
+wait 52
+hold down 1
+wait 63
+hold strike 1
+wait 47
+hold up 1
+wait 61
+hold strike 1
+wait 47
+hold down 1
+wait 49
+hold jump 1
+wait 52
+hold down 1
+wait 57
+hold strike 1
+wait 47
+hold up 1
+wait 55
+hold strike 1
+wait 47
+hold up 1
+wait 43
+hold jump 1
+wait 124
+hold begin 1
+wait 144
+hold down 1
+wait 104
+hold up 1
+wait 49
+hold jump 1
+wait 52
+hold up 1
+wait 100
+hold down 1
+wait 16
+hold down 1
+wait 81
+hold up 1
+wait 16
+hold up 1
+wait 79
+hold down 1
+wait 41
+hold jump 1
+wait 52
+hold down 1
+wait 92
+hold up 1
+wait 16
+hold up 1
+wait 73
+hold down 1
+wait 16
+hold down 1
+wait 71
+hold up 1
+wait 33
+hold jump 1
+wait 209
+hold begin 1
+wait 143
+hold down 1
+wait 40
+hold strike 1
+wait 47
+hold up 1
+wait 103
+hold up 1
+wait 40
+hold strike 1
+wait 47
+hold down 1
+wait 16
+hold down 1
+wait 84
+hold up 1
+wait 40
+hold strike 1
+wait 147
+hold down 1
+wait 40
+hold strike 1
+wait 47
+hold up 1
+wait 97
+hold up 1
+wait 40
+hold strike 1
+wait 47
+hold down 1
+wait 95
+hold down 1
+wait 40
+hold strike 1
+wait 119
+hold begin 1
+wait 10
+hold up 1
+wait 28
+hold strike 1
+wait 10
+hold down 1
+wait 105
+hold down 1
+wait 28
+hold strike 1
+wait 10
+hold up 1
+wait 92
+hold jump 36
+wait 139
+hold strike 1
+wait 10
+hold down 1
+wait 96
+hold up 1
+wait 16
+hold up 1
+wait 11
+hold strike 1
+wait 10
+hold down 1
+wait 83
+hold jump 10
+hold down+jump 1
+hold jump 25
+wait 101
+hold up 1
+wait 28
+hold strike 1
+wait 10
+hold down 1
+wait 116
+hold strike 1
+wait 10
+hold up 1
+wait 74
+hold jump 10
+hold up+jump 1
+hold jump 25
+wait 92
+hold down 1
+wait 28
+hold strike 1
+wait 10
+hold down 1
+wait 78
+hold up 1
+wait 16
+hold up 1
+wait 11
+hold strike 1
+wait 10
+hold down 1
+wait 65
+hold jump 36
+wait 153
+expect state = won
+expect level = 5
+expect wave = 12
+expect score = 22850
+expect hp = 4
+expect reel = 6
+expect sound.impact >= 14
+expect sound.sky = 1
+expect pods = 20
+expect dodges = 12
+expect surges = 4
+expect sound.wavecast = 4

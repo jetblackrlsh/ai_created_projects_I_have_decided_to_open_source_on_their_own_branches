@@ -1,0 +1,55 @@
+namespace game
+fn hud(g:Play,mut w:kit.Words) {
+ let dark=kit.rgb(0x0A0A1C)
+ let gold=kit.rgb(0xCDFF58)
+ let white=kit.rgb(0xFFF6E5)
+ let ice=kit.rgb(0x54E8FF)
+ let red=kit.rgb(0xFF4960)
+ let n=g.stage+1
+ let name=if n==1 {"POD RUN"} else if n==2 {"LEVEL TWENTY"} else if n==3 {"SPOT CHASE"} else if n==4 {"ROCK STORM"} else {"SKYFALL"}
+ if g.state==.Menu {
+  w.box(.Top,0.0,3.2,65.0,4.9,0.0,dark)
+  w.text(.Top,0.0,3.9,2.55,gold,"M I R R O R    /    M A T C H")
+  w.text(.Top,0.0,8.7,12.5,dark,"WARP-MAN")
+  w.text(.Top,0.0,8.0,12.5,white,"WARP-MAN")
+  w.box(.Top,0.0,23.0,24.0,0.57,0.0,red)
+  w.box(.Top,0.0,80.0,53.0,8.3,0.35,gold)
+  w.text(.Top,0.0,81.45,4.1,dark,"ENTER   /   STORY")
+  w.box(.Top,0.0,90.0,67.0,5.8,0.0,dark)
+  w.text(.Top,0.0,91.2,2.6,white,"A   /   ARCADE      5   /   SKYFALL")
+  return
+ }
+ let count=total(g.stage)
+ if g.ready || g.state!=.Playing {
+  let lost=g.state==.Lost
+  let won=g.state==.Won
+  w.box(.Top,0.0,20.0,92.0,57.0,0.4,dark.faded(0.96))
+  w.box(.Top,0.0,20.0,92.0,0.58,0.0,if lost {red} else {gold})
+  w.text(.Top,0.0,24.0,3.0,ice,"0${n}   /   05       +       ${g.points} PTS")
+  w.text(.Top,0.0,30.0,6.6,gold,if won {"BRING IT ON!"} else if lost {"FALLEN"} else {name})
+  w.text(.Top,0.0,42.0,3.23,white,if won {"${g.kills} pods down   /   ${g.waves} warp waves"} else if lost {"${name}   /   ${g.wave} OF ${count}"} else if n==1 {"Pilot the pod. Line up with incoming rocks."} else if n==2 {"Target the dial. Vault the shockwaves."} else if n==3 {"Chase the cheetah through the blue gates."} else if n==4 {"Dodge red. Re-enter when the lane turns blue."} else {"SPACE   Blast pods. Two kills power a wave."})
+  w.text(.Top,0.0,49.0,3.0,white,if won {"To be continued..."} else if lost {"Retry with ${g.bank} banked points."} else if n==1 {"W / S    Lanes     Hold SPACE to blast"} else if n==2 {"W / S   Change lanes     SPACE   Fire     J   Jump"} else if n==3 {"W / S   Take gates     J   Boost up"} else if n==4 {"Hold SPACE to warp six boulders into the sky."} else {"Hold J vs trios. Dodge red debris with W / S."})
+  w.box(.Top,0.0,60.0,56.0,8.0,0.22,gold)
+  w.text(.Top,0.0,61.45,3.7,dark,if won {"T   /   MAIN MENU"} else if lost {"ENTER    /    RETRY"} else {"ENTER    /    GO"})
+  return
+ }
+ w.box(.Top,0.0,1.9,94.0,10.2,0.22,dark.faded(0.93))
+ w.text(.Top,0.0,2.85,3.1,white,"0${n}   /   ${name}       ${g.wave} / ${count}       ${g.points} PTS")
+ for j in 0..4u32 {w.box(.Top,-40.0+5.0*j.to_f32(),8.0,4.2,2.14,0.22,if g.hp>j {red} else {kit.rgb(0x482339)})}
+ w.bar(.Top,1.0,8.0,30.0,1.8,g.wave.to_f32()/count.to_f32(),gold)
+ w.text(.Top,31.0,7.45,2.46,ice,"CHAIN  x${g.chain}")
+ if n==5 {sky_hud(g,mut w) ; return}
+ let a=beat(g)
+ let evade=n==4 && g.phase<=a
+ let left=if goal(g)< -1.0 {"TOP"} else if goal(g)>1.0 {"LOW"} else {"MID"}
+ let end=a+if n==4 && !evade {52u32} else {0u32}
+ let now=g.phase+12>=end
+ let jump=vault(g)
+ let signal=if g.clear>0 {"STAGE CLEAR"} else if g.hit>0 {"HIT  /  -1"} else if g.flash>0 {if g.perfect {"PERFECT"} else {"GOOD"}} else if jump {if g.phase+31>=a {"J    /    BOOST NOW"} else {"WAVE   /   READY"}} else if evade {"DODGE   /   AVOID ${left}"} else if n==3 {"GATE   /   ${left}"} else if now {"SPACE   /   FIRE!"} else if n==4 {"WARP   /   ${left}"} else {"BLAST   /   ${left}"}
+ let accent=if g.hit>0 || evade {red} else if now || jump {gold} else {ice}
+ w.box(.Top,0.0,84.0,62.0,8.0,0.22,dark)
+ w.text(.Top,0.0,85.0,3.75,accent,signal)
+ w.bar(.Top,0.0,90.35,57.0,0.8,if n==4 && !evade {(g.phase-a).to_f32()/52.0} else {g.phase.to_f32()/a.to_f32()},accent)
+ w.box(.Top,0.0,93.0,88.0,4.95,0.0,dark)
+ w.text(.Top,0.0,93.8,2.35,white,if n==4 {"W / S   LANES       SPACE   WARP       R   RETRY"} else if n==3 || n==5 {"W / S   LANES       J   JUMP       R   RETRY"} else if n==1 {"W / S   LANES      SPACE   BLAST      R   RETRY"} else {"W / S   LANES      SPACE   BLAST      J   BOOST      R   RETRY"})
+}

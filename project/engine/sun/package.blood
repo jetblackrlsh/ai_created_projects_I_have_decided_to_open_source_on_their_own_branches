@@ -1,0 +1,7 @@
+/// The light of a picture: shadow maps and which of them to draw when, physically based light, haze and sky. It has a group of
+/// its own beside yours and brings functions for your shaders; it knows nothing of what is drawn.
+Package {
+    name: "sun"
+    caps: []
+    deps: [Dep { name: "render" }]
+}
