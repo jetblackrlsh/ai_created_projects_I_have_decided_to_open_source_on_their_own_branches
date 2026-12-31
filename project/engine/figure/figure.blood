@@ -1,0 +1,348 @@
+/// One figure: where it stands, what it plays, and what it looks at.
+///
+///     let f = figure.Figure.new(fox)
+///     f.at = place ; f.turn = figure.facing(way)
+///     let _ = f.play(fox, "run", 0.2)                              // fades from what it plays now, in 0.2 s
+///     let _ = f.play_over(fox, "wave", shoulder, 0.15)             // only the arm; it goes when the clip is over
+///     f.look(neck, ball, 1.2)                                      // turns the neck, by 1.2 radians at most
+///     f.step(fox, dt)                                              // every step, after all of these
+///     let lantern = f.holds(fox, hand)                             // where a thing in the hand is
+///
+/// All of it works for any skeleton: a joint's own axes, which every program sets differently, never matter, nor does a mirrored or squashed one.
+namespace figure
+
+/// A clip that plays, and its share of its layer. The shares of a layer add up to 1.
+@derive(Copy)
+priv struct Voice { clip: u64, at: f64, share: f32 }
+
+/// Clips that fade into each other: the whole body, or what hangs on one joint over it.
+priv struct Layer {
+    voices: Vec<Voice> = []
+    /// Seconds in which the newest voice takes over.
+    fade: f64 = 0.0
+    speed: f64 = 1.0
+    /// For a layer over the body: from this joint on, how much of it shows, and whether it is on its way out.
+    from: u64 = 0
+    mask: Vec<bool> = []
+    shows: f32 = 1.0
+    going: Going = Going.Stays
+}
+/// `Ends`: its clip plays once and is nearly over. `Stopped`: somebody took it away, and may have it back.
+@derive(Copy, Eq)
+priv enum Going { Stays, Ends, Stopped }
+
+/// A joint that turns towards something.
+@derive(Copy)
+priv struct Aim {
+    joint: u64
+    /// The joint further out that has to lie that way; none: the front of the figure goes there.
+    next: Option<u64>
+    /// In the world; none: back to what the clip does.
+    to: Option<model.Vec3>
+    /// Radians at most, away from what the clip does.
+    most: f32
+    /// How it is turned now and how it wants to be, as its parent sees it.
+    now: model.Quat = model.Quat {}
+    wants: model.Quat = model.Quat {}
+    /// So much of the way it wants to go, 0 to 1.
+    much: f32 = 1.0
+}
+
+@derive(Copy)
+priv struct Bend { joint: u64, by: model.Quat }
+
+pub struct Figure {
+    pub at: model.Vec3 = model.Vec3 {}
+    pub turn: model.Quat = model.Quat {}
+    pub size: f32 = 1.0
+    /// Which way it looks at rest in its file, for `look`: +z as glTF asks, unless whoever made it did otherwise. Up and down don't count.
+    pub front: model.Vec3 = FRONT
+    /// How fast looks and points follow: the share of the way in a second is about 1 - e^-follow. 0: at once.
+    pub follow: f32 = 9.0
+    priv base: Layer
+    priv over: Vec<Layer>
+    priv aims: Vec<Aim>
+    priv bends: Vec<Bend>
+    /// Morph targets set by the game, by their place in the pose.
+    priv shapes: Vec<(u64, f32)>
+    priv mix: model.Mixer
+    priv pose: model.Pose
+    /// Every node in the model as it stands now.
+    priv places: Vec<model.Affine>
+    priv mark: u64
+}
+
+/// Upright, with the front, which is +z in every .glb, that way. Up and down don't count.
+pub fn facing(way: model.Vec3) -> model.Quat {
+    let flat = model.Vec3 { x: way.x, y: 0.0, z: way.z }
+    let l = flat.length()
+    if !(l > 0.000001 && l < 1000000000.0) { return model.Quat {} }
+    // straight behind there are two ways round, and only one of them is upright
+    if flat.z / l < -0.99999 { return model.Quat { x: 0.0, y: 1.0, z: 0.0, w: 0.0 } }
+    model.arc(FRONT, flat)
+}
+priv const FRONT: model.Vec3 = model.Vec3 { x: 0.0, y: 0.0, z: 1.0 }
+
+pub fn Figure.new(b: Body) -> Figure {
+    let f = Figure { base: Layer {}, over: [], aims: [], bends: [], shapes: [], mix: model.Mixer.new(), pose: b.model.rest_pose(), places: [], mark: b.mark }
+    f.stand(b, 0.0)
+    f
+}
+
+// --- clips ---
+
+/// Plays a clip on the whole body, fading from what plays now over `fade` seconds. The one that plays already goes on, and one that is just
+/// fading away comes back from where it is: so call it in every step. The very first clip is there at once. False, and nothing changes,
+/// when there is no clip of that name.
+pub fn Figure.play(mut f: Figure, b: Body, clip: str, fade: f64) -> bool { f.start(b, clip, fade, false) }
+/// The same from its beginning, also when it plays already: the second jump.
+pub fn Figure.play_again(mut f: Figure, b: Body, clip: str, fade: f64) -> bool { f.start(b, clip, fade, true) }
+priv fn Figure.start(mut f: Figure, b: Body, clip: str, fade: f64, again: bool) -> bool {
+    let .Some(i) = b.model.find_clip(clip) else { return false }
+    if f.mark != b.mark { return false }
+    f.base.begin(i, fade, again)
+    true
+}
+/// Plays a clip only on a joint and all that hangs on it, over what the body does. One that plays once fades out towards its end and is gone;
+/// while it is there, calling this again changes nothing. `stop_over` ends the others. Of two such layers the one further out counts on
+/// its part, whichever began first. False when the clip or the joint isn't there.
+pub fn Figure.play_over(mut f: Figure, b: Body, clip: str, from: Joint, fade: f64) -> bool { f.lay_over(b, clip, from, fade, false) }
+/// The same from its beginning, also while it plays: every blow is seen.
+pub fn Figure.play_over_again(mut f: Figure, b: Body, clip: str, from: Joint, fade: f64) -> bool { f.lay_over(b, clip, from, fade, true) }
+priv fn Figure.lay_over(mut f: Figure, b: Body, clip: str, from: Joint, fade: f64, again: bool) -> bool {
+    let .Some(i) = b.model.find_clip(clip) else { return false }
+    if f.mark != b.mark || from.node >= f.pose.local.len() { return false }
+    let k = f.over.view_of().find_index { l => l.from >= from.node } ?? f.over.len()
+    // parents come before their children in a model, so in this order what is further out is laid on later
+    if k == f.over.len() || f.over[k].from != from.node { f.over.insert(k, Layer { from: from.node, mask: b.model.branch(from.node), shows: 0.0 }) catch { _ => return false } }
+    let other = if f.over[k].newest() is .Some(v) { v.clip != i } else { true }
+    // a short clip has to be seen in full before it goes
+    let takes = if b.model.clips[i].loops { sound(fade) } else { std.num.min(sound(fade), b.model.clips[i].length * 0.4) }
+    f.over[k].begin(i, takes, again)
+    // one that was being taken away comes back as fast as is asked for now
+    if f.over[k].going == .Stopped { f.over[k].fade = takes }
+    if other || again || f.over[k].going == .Stopped { f.over[k].going = .Stays }
+    true
+}
+/// Lets what plays over a joint fade away.
+pub fn Figure.stop_over(mut f: Figure, from: Joint, fade: f64) {
+    for i in 0..f.over.len() { if f.over[i].from == from.node { f.over[i].going = .Stopped ; f.over[i].fade = sound(fade) } }
+}
+/// How fast the whole body's clips go: 1 as made, 0 still, for feet that keep up with the ground. Never backwards.
+pub fn Figure.set_speed(mut f: Figure, speed: f64) { f.base.speed = if speed >= 0.0 && speed < 1000.0 { speed } else if speed < 0.0 { 0.0 } else { 1.0 } }
+/// The clip the whole body plays, and the second it is at.
+pub fn Figure.plays(f: Figure, b: Body) -> Option<(str, f64)> { if f.mark != b.mark { return .None } ; if f.base.newest() is .Some(v) { .Some((b.model.clips[v.clip].name.clone(), v.at)) } else { .None } }
+/// Whether a clip that plays once has come to its end.
+pub fn Figure.is_over(f: Figure, b: Body) -> bool { if f.mark != b.mark { return true } ; if f.base.newest() is .Some(v) { !b.model.clips[v.clip].loops && v.at >= b.model.clips[v.clip].length } else { true } }
+
+priv fn sound(seconds: f64) -> f64 { if seconds > 0.0 && seconds.is_finite() { seconds } else { 0.0 } }
+
+priv fn Layer.begin(mut l: Layer, clip: u64, fade: f64, again: bool) {
+    if l.newest() is .Some(v) { if v.clip == clip && !again { return } }
+    l.fade = sound(fade)
+    // what never got to be seen
+    l.voices.retain { v => v.share > 0.0 }
+    let first = l.voices.is_empty()
+    let voice = Voice { clip, at: 0.0, share: 0.0 }
+    // one that is still fading away comes back as it is, and not a second time from its beginning
+    if !again { if l.voices.view_of().find_index({ v => v.clip == clip }) is .Some(k) { voice = l.voices[k] ; let _ = l.voices.remove(k) catch { _ => voice } } }
+    if first || l.fade == 0.0 { l.voices.clear() ; voice.share = 1.0 }
+    l.voices.push(voice)
+    // whoever changes its mind all the time doesn't collect clips without end; what goes is the smallest
+    if l.voices.len() > MOST_VOICES {
+        let k = 0u64
+        for i in 0..l.voices.len() - 1 { if l.voices[i].share < l.voices[k].share { k = i } }
+        let _ = l.voices.remove(k) catch { _ => return }
+        l.even()
+    }
+}
+priv const MOST_VOICES: u64 = 6
+priv fn Layer.newest(l: Layer) -> Option<Voice> { if l.voices.is_empty() { .None } else { .Some(l.voices[l.voices.len() - 1]) } }
+
+/// Makes the shares add up to 1 again.
+priv fn Layer.even(mut l: Layer) {
+    let sum: f32 = 0.0
+    for v in l.voices { sum += v.share }
+    if sum <= 0.0 { return }
+    for i in 0..l.voices.len() { l.voices[i].share = l.voices[i].share / sum }
+}
+
+priv fn Layer.advance(mut l: Layer, b: Body, dt: f64) {
+    let n = l.voices.len()
+    if n == 0 { return }
+    for i in 0..n {
+        let c = b.model.clips[l.voices[i].clip]
+        l.voices[i].at = c.wrap(l.voices[i].at + dt * l.speed)
+    }
+    let was = l.voices[n - 1].share
+    if was < 1.0 {
+        let now: f32 = std.f32.min(was + (if l.fade > 0.0 { (dt / l.fade).to_f32() } else { 1.0 }), 1.0)
+        for i in 0..n - 1 { l.voices[i].share *= (1.0 - now) / (1.0 - was) }
+        l.voices[n - 1].share = now
+        if now >= 1.0 { let v = l.voices[n - 1] ; l.voices = [v] }
+    }
+}
+
+// --- joints ---
+
+/// Turns a joint so that the figure's front goes towards a place in the world: a neck, a head, a chest, or all three with a share of `most` each.
+/// At most `most` radians away from what the clip does. Call it again when the place moves, and `look_away` when it is over.
+pub fn Figure.look(mut f: Figure, joint: Joint, to: model.Vec3, most: f32) { f.aim(Aim { joint: joint.node, next: .None, to: .Some(to), most }) }
+/// Turns a joint so that another one further out, as the clips have it now, lies in the direction of a place: an arm that points with its hand.
+pub fn Figure.point(mut f: Figure, joint: Joint, next: Joint, to: model.Vec3, most: f32) {
+    if next.node < f.pose.local.len() { f.aim(Aim { joint: joint.node, next: .Some(next.node), to: .Some(to), most }) }
+}
+/// Back to what the clip does.
+pub fn Figure.look_away(mut f: Figure, joint: Joint) { for i in 0..f.aims.len() { if f.aims[i].joint == joint.node { f.aims[i].to = .None } } }
+
+fn Figure.aim(mut f: Figure, wanted: Aim) {
+    if wanted.joint >= f.pose.local.len() { return }
+    let a = wanted
+    a.most = if a.most > 0.0 { std.f32.min(a.most, 3.1415927) } else { 0.0 }
+    if a.to is .Some(p) { if !(p.x.is_finite() && p.y.is_finite() && p.z.is_finite()) { a.to = .None } }
+    for i in 0..f.aims.len() { if f.aims[i].joint == a.joint { a.now = f.aims[i].now ; f.aims[i] = a ; return } }
+    if a.to.is_some() { f.aims.push(a) }
+}
+/// Turns a joint by hand on top of everything, in the axes of the figure: x its left, y up, z ahead. It stays so until it is set again; no turn
+/// at all takes it away.
+pub fn Figure.bend(mut f: Figure, at: Joint, by: model.Quat) {
+    let joint = at.node
+    let l = by.dot(by)
+    if joint >= f.pose.local.len() || !(l > 0.000001 && l < 1000000.0) { return }
+    let q = by.normalized()
+    let k = f.bends.view_of().find_index { x => x.joint == joint } ?? f.bends.len()
+    if q.near(model.Quat {}) { if k < f.bends.len() { let _ = f.bends.remove(k) catch { _ => return } } ; return }
+    if k == f.bends.len() { f.bends.push(Bend { joint, by: q }) } else { f.bends[k].by = q }
+}
+
+/// Every slot in a pose whose morph target has this name, with its clamped weight, or none when no mesh has it or the weight is no number.
+fn Body.shape_slots(b: Body, name: str, much: f32) -> Option<(Vec<u64>, f32)> {
+    if !much.is_finite() { return .None }
+    let (out, x): (Vec<u64>, f32) = ([], std.f32.clamp(much, -4.0, 4.0))
+    for n in b.model.nodes {
+        let .Some(i) = n.mesh else { continue }
+        for t in 0..b.model.meshes[i].morphs.len() {
+            if b.model.meshes[i].morphs[t].name == name { out.push(n.first_morph + t) }
+        }
+    }
+    if out.is_empty() { .None } else { .Some((out, x)) }
+}
+
+/// Changes the shape by a morph target of the file: a smile, closed eyes. `much`: 0 none of it, 1 all; it stays until it is set again. Every mesh that
+/// has a target of that name changes. False when none has. A clip that moves the same target doesn't count while this does.
+pub fn Figure.shape(mut f: Figure, b: Body, name: str, much: f32) -> bool {
+    if f.mark != b.mark { return false }
+    let .Some((slots, x)) = b.shape_slots(name, much) else { return false }
+    for at in slots {
+        if f.shapes.view_of().find_index({ s => s.0 == at }) is .Some(k) { f.shapes[k] = (at, x) } else { f.shapes.push((at, x)) }
+    }
+    true
+}
+/// Leaves all shapes to the clips again.
+pub fn Figure.unshape(mut f: Figure) { f.shapes.clear() }
+
+// --- a step ---
+
+/// Moves on by `dt` seconds: clips, fades, looks. Then its joints are where they belong.
+pub fn Figure.step(mut f: Figure, b: Body, dt: f64) {
+    if f.mark != b.mark { return }
+    let t: f64 = if dt > 0.0 { std.num.min(dt, 3600.0) } else { 0.0 }
+    f.base.advance(b, t)
+    for i in 0..f.over.len() {
+        f.over[i].advance(b, t)
+        // a clip that plays once goes in time to be gone at its end
+        if f.over[i].newest() is .Some(v) { let c = b.model.clips[v.clip] ; if !c.loops && f.over[i].going == .Stays && v.at >= c.length - f.over[i].fade { f.over[i].going = .Ends } }
+        let by: f32 = if f.over[i].fade > 0.0 { (t / f.over[i].fade).to_f32() } else { 1.0 }
+        f.over[i].shows = if f.over[i].going == .Stays { std.f32.min(f.over[i].shows + by, 1.0) } else { std.f32.max(f.over[i].shows - by, 0.0) }
+    }
+    f.over.retain { l => l.going == .Stays || l.shows > 0.0 }
+    f.mix.clear(b.model)
+    for v in f.base.voices { let _ = f.mix.add(b.model, v.clip, v.at, v.share) }
+    for l in f.over {
+        let first = f.mix.count()
+        for v in l.voices { let _ = f.mix.add(b.model, v.clip, v.at, v.share) }
+        if f.mix.count() > first { f.mix.over(0, first, l.shows, l.mask) }
+    }
+    f.mix.apply(b.model, .Sum, mut f.pose)
+    for (at, much) in f.shapes { f.pose.morphs[at] = much }
+    f.stand(b, t)
+}
+
+/// Works out where every node is, and turns those that look at something. In two rounds: first as if all of them were there already, which says
+/// where each wants to be, and then each on its way there. So a neck on a chest that is still turning doesn't go too far and back.
+priv fn Figure.stand(mut f: Figure, b: Body, dt: f64) {
+    if !f.aims.is_empty() {
+        f.lay_out(b, true)
+        let x: f32 = if f.follow > 0.0 { std.f32.min(f.follow, 1000.0) * dt.to_f32() } else { 1.0 }
+        let share: f32 = if f.follow > 0.0 { x / (1.0 + x) } else { 1.0 }
+        for k in 0..f.aims.len() { f.aims[k].now = f.aims[k].now.slerp(f.aims[k].wants, share).normalized() }
+    }
+    f.lay_out(b, false)
+    f.aims.retain { a => a.to.is_some() || a.now.w.abs() < 0.999999 }
+}
+fn Figure.lay_out(mut f: Figure, b: Body, ask: bool) {
+    f.places.clear()
+    for i in 0..b.model.nodes.len() {
+        let above = if b.model.nodes[i].parent is .Some(p) { f.places[p] } else { model.Affine.identity() }
+        let own = f.pose.local[i]
+        for x in f.bends { if x.joint == i { own.turn = seen_from(above, x.by).times(own.turn).normalized() } }
+        for k in 0..f.aims.len() {
+            if f.aims[k].joint != i { continue }
+            if ask {
+                let all = f.wish(b, f.aims[k], own, above)
+                f.aims[k].wants = if f.aims[k].much < 1.0 { model.Quat {}.slerp(all, f.aims[k].much).normalized() } else { all }
+            }
+            own.turn = (if ask { f.aims[k].wants } else { f.aims[k].now }).times(own.turn).normalized()
+        }
+        f.places.push(above.times(own.to_affine()))
+    }
+}
+
+/// The turn, as the parent sees it, that brings the joint there from where the clip has it.
+priv fn Figure.wish(f: Figure, b: Body, a: Aim, own: model.Trs, above: model.Affine) -> model.Quat {
+    let (.Some(to), .Some(back)) = (a.to, turned_back(above)) else { return model.Quat {} }
+    let size = f.sized()
+    if size < 0.0001 { return model.Quat {} }
+    // the place as the model sees it, and from there the way as the parent sees it
+    let there = f.turned().inverse().turned(to.minus(f.stood())).over(size)
+    let way = along(back, there.minus(above.point(own.move_by)))
+    let up = along(back, model.Vec3 { y: 1.0 })
+    let held = model.Trs { turn: own.turn, scale: own.scale }.to_affine()
+    if a.next is .Some(next) {
+        // where the other joint is now, seen from this one
+        let (p, k) = (model.Vec3 {}, next)
+        while k != a.joint {
+            p = f.pose.local[k].to_affine().point(p)
+            let .Some(up_one) = b.model.nodes[k].parent else { return model.Quat {} }
+            k = up_one
+        }
+        return within(swing(along(held, p), way, up), a.most)
+    }
+    let .Some(rest) = b.back[a.joint] else { return model.Quat {} }
+    glance(along(held, along(rest, f.fronts())), way, up, a.most)
+}
+
+// --- places ---
+
+/// Its size, place and turn as they can be used, whatever was written there.
+fn Figure.sized(f: Figure) -> f32 { if f.size > 0.0 && f.size < 1000000.0 { f.size } else { 0.0 } }
+fn Figure.stood(f: Figure) -> model.Vec3 { if f.at.x.is_finite() && f.at.y.is_finite() && f.at.z.is_finite() { f.at } else { model.Vec3 {} } }
+fn Figure.turned(f: Figure) -> model.Quat { let l = f.turn.dot(f.turn) ; if l > 0.000001 && l < 1000000.0 { f.turn.normalized() } else { model.Quat {} } }
+
+/// Its front as it can be used, one long.
+fn Figure.fronts(f: Figure) -> model.Vec3 { let flat = model.Vec3 { x: f.front.x, y: 0.0, z: f.front.z } ; let l = flat.length() ; if l > 0.000001 && l < 1000000000.0 { flat.over(l) } else { FRONT } }
+
+/// The figure in the world.
+pub fn Figure.stands(f: Figure) -> model.Affine { let s = f.sized() ; model.Trs { move_by: f.stood(), turn: f.turned(), scale: model.Vec3 { x: s, y: s, z: s } }.to_affine() }
+
+/// Where a joint is in the world, with its own axes, whatever they are: for its place, not for its directions.
+pub fn Figure.place(f: Figure, joint: Joint) -> model.Affine { if joint.node < f.places.len() { f.stands().times(f.places[joint.node]) } else { f.stands() } }
+
+/// Where a thing is that a joint holds, in the world: put the thing there as it would be with the figure at rest, upright and facing +z. Never
+/// stretched or mirrored, whatever the skeleton does; the figure's own size counts.
+pub fn Figure.holds(f: Figure, b: Body, joint: Joint) -> model.Affine {
+    if joint.node >= f.places.len() || f.mark != b.mark { return f.stands() }
+    let p = f.places[joint.node]
+    let .Some(rest) = b.back[joint.node] else { return f.stands().times(model.Trs { move_by: spot_of(p) }.to_affine()) }
+    f.stands().times(upright(p.times(rest), spot_of(p)))
+}

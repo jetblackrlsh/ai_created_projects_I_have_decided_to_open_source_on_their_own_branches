@@ -1,0 +1,96 @@
+/// The original decoded size and place in the game's declarations. Never use a ticket number as
+/// a tie breaker: it depends on which files arrived first.
+namespace plain
+
+@derive(Copy)
+struct SizeChoice {
+    file: u64
+    image: u64
+    way: u64
+    width: u32
+    height: u32
+}
+fn SizeChoice.side(a: SizeChoice) -> u32 { std.num.max(a.width, a.height) }
+fn SizeChoice.bytes(a: SizeChoice) -> u64 {
+    let (w, h) = (a.width, a.height)
+    let n: u64 = 0
+    while true {
+        n += w.to_u64() * h.to_u64() * 4
+        if w == 1 && h == 1 { return n }
+        w = std.num.max(1u32, w / 2)
+        h = std.num.max(1u32, h / 2)
+    }
+    n
+}
+fn SizeChoice.before(a: SizeChoice, b: SizeChoice) -> bool {
+    if a.file != b.file { return a.file < b.file }
+    if a.image != b.image { return a.image < b.image }
+    a.way < b.way
+}
+/// Halve the largest one that can still get smaller, starting from the same sizes every time.
+fn sizes_for(original: [SizeChoice], budget: u64) -> Vec<u32> {
+    let sizes = original.to_vec()
+    let bytes: u64 = 0
+    for a in sizes { bytes += a.bytes() }
+    while bytes > budget {
+        let best = sizes.len()
+        for i in 0..sizes.len() {
+            if sizes[i].side() <= 512 { continue }
+            if best == sizes.len() || sizes[i].bytes() > sizes[best].bytes() || sizes[i].bytes() == sizes[best].bytes() && sizes[i].before(sizes[best]) { best = i }
+        }
+        if best == sizes.len() { break }
+        bytes -= sizes[best].bytes()
+        sizes[best].width = std.num.max(1u32, sizes[best].width / 2)
+        sizes[best].height = std.num.max(1u32, sizes[best].height / 2)
+        bytes += sizes[best].bytes()
+    }
+    [a.side() for a in sizes]
+}
+
+/// Only the pictures in this frame compete for detail. Start from the sizes at the chosen level,
+/// not from what happens to be on the card. Do not change a target while a reply for it is in flight.
+fn Painter.fit_pictures(mut p: Painter) -> Vec<u64> {
+    let redo: Vec<u64> = []
+    if p.store.bytes + p.store.coming() <= p.store.budget && !p.adjusted { return redo }
+    let tickets: Vec<u64> = []
+    let active: Vec<SizeChoice> = []
+    for t in 0..p.saved.len() {
+        let n = p.asked[t]
+        if n >= p.store.rooms.len() || p.store.rooms[n].seen != p.store.frame { continue }
+        if p.store.rooms[n].pending != 0 { return redo }
+        if p.saved[t] is .Some(s) && s.large != 0 {
+            tickets.push(t)
+            active.push(SizeChoice { file: n, image: s.image, way: match s.use_as { .Color => 0, .Normal => 1, .Data => 2 }, width: s.width, height: s.height })
+        }
+    }
+    let targets = sizes_for(active, p.store.budget)
+    for k in 0..tickets.len() {
+        let (t, n) = (tickets[k], active[k].file)
+        let .Some(s) = std.mem.replace(mut p.saved[t], .None) else { continue }
+        let target = targets[k]
+        // It has only its small copy: when its file comes, its pictures get the right size at once. Shrinking it again would free what is gone.
+        if p.store.rooms[n].small {
+            if target < s.side { p.adjusted = true }
+            s.side = target
+            s.since = p.store.frame
+            p.saved[t] = .Some(move s)
+            continue
+        }
+        // A doorway crossed back and forth must not fetch large textures again on every frame.
+        if target <= s.side { s.since = p.store.frame }
+        if target < s.side || target > s.side && p.store.frame - s.since >= 30 {
+            s.side = target
+            s.since = p.store.frame
+            p.adjusted = true
+            if !redo.contains(n) { redo.push(n) }
+        }
+        p.saved[t] = .Some(move s)
+    }
+    for n in redo {
+        p.shrink(n)
+        p.store.bytes -= p.store.rooms[n].full - p.store.rooms[n].tail
+        p.store.rooms[n].small = true
+        p.store.rooms[n].loading = true
+    }
+    redo
+}

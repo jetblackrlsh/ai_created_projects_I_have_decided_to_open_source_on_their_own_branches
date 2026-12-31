@@ -1,0 +1,118 @@
+/// Rows of heights from the corner with the least x and z. Two triangles per cell, as in Mesh.quad.
+namespace kit
+
+pub struct Heightfield {
+    priv origin: Vec3
+    priv cell: f32
+    priv cols: u64
+    priv rows: u64
+    priv heights: Vec<f32>
+    /// The farthest that any of it lies from height 0, up or down.
+    priv tall: f32
+    priv surface: Surface
+}
+/// Columns and rows count vertices. Heights are relative to the origin's y.
+pub fn heightfield(origin: Vec3, cell_size: f32, cols: u64, rows: u64, heights: [f32], surface: Surface) -> Option<Heightfield> {
+    if cols < 2 || rows < 2 || !origin.is_finite() || !(cell_size > 0.0 && cell_size.is_finite()) { return .None }
+    let count = heights.len()
+    if count > 16777216 || count / cols != rows || count % cols != 0 { return .None }
+    let x = origin.x + (cols - 1).to_f32() * cell_size
+    let z = origin.z + (rows - 1).to_f32() * cell_size
+    if !x.is_finite() || !z.is_finite() || !(x > origin.x && z > origin.z) { return .None }
+    // Adjacent vertices must stay distinct after rounding in world coordinates.
+    for (base, size) in [(origin.x, cols), (origin.z, rows)] {
+        let last = base
+        for k in 1..size {
+            let next = base + k.to_f32() * cell_size
+            if !(next > last) { return .None }
+            last = next
+        }
+    }
+    let area = cell_size * cell_size
+    if !(area > 1.0e-12 && area.is_finite()) { return .None }
+    let values: Vec<f32> = []
+    let tall: f32 = 0.0
+    for h in heights {
+        if !(origin.y + h).is_finite() { return .None }
+        tall = tall.max((origin.y + h).abs())
+        values.push(h)
+    }
+    .Some(Heightfield { origin, cell: cell_size, cols, rows, heights: values, tall, surface })
+}
+priv fn grid_point(g: Heightfield, i: u64, j: u64) -> Vec3 {
+    g.origin.plus(vec3(i.to_f32() * g.cell, g.heights[j * g.cols + i], j.to_f32() * g.cell))
+}
+priv fn grid_cell(g: Heightfield, i: u64, j: u64) -> (Face, Face) {
+    let (a, b) = (grid_point(g, i, j), grid_point(g, i, j + 1))
+    let (c, d) = (grid_point(g, i + 1, j + 1), grid_point(g, i + 1, j))
+    (Face { a, b, c, surface: g.surface }, Face { a, b: c, c: d, surface: g.surface })
+}
+priv fn cell_of(v: f32, count: u64) -> u64 { v.max(0.0).min((count - 2).to_f32()).to_u64() }
+
+/// Height, face normal and triangle number in constant time, including the far edge.
+pub fn Heightfield.sample(g: Heightfield, x: f32, z: f32) -> Option<Hit> {
+    let (u, v) = ((x - g.origin.x) / g.cell, (z - g.origin.z) / g.cell)
+    if !(u >= 0.0 && u <= (g.cols - 1).to_f32() && v >= 0.0 && v <= (g.rows - 1).to_f32()) { return .None }
+    let (i, j) = (cell_of(u, g.cols), cell_of(v, g.rows))
+    // On a shared edge take the cell with the lower triangle numbers, as for rays.
+    if i > 0 && u == i.to_f32() { i -= 1 }
+    if j > 0 && v == j.to_f32() { j -= 1 }
+    let (a, b) = grid_cell(g, i, j)
+    let which = (j * (g.cols - 1) + i) * 2
+    let t = if v - j.to_f32() >= u - i.to_f32() { a } else { which += 1 ; b }
+    let cross = t.b.minus(t.a).cross(t.c.minus(t.a))
+    let n = cross.times(1.0 / cross.length())
+    if !n.is_finite() || !(n.y > 0.0) { return .None }
+    let y = t.a.y - ((x - t.a.x) * n.x + (z - t.a.z) * n.z) / n.y
+    .Some(Hit { at: vec3(x, y, z), far: 0.0, normal: n, which, surface: g.surface })
+}
+
+priv fn grid_range(origin: f32, cell: f32, count: u64, p: f32, w: f32, q: GroundQuery) -> (u64, u64) {
+    let end = if w == 0.0 { p } else { p + w * q.limit }
+    let extra = q.radius + ON_IT
+    let low = (p.min(end) - extra - origin) / cell
+    let high = (p.max(end) + extra - origin) / cell
+    if !(low <= (count - 1).to_f32() && high >= 0.0) { return (0, 0) }
+    (cell_of(low, count), cell_of(high, count) + 1)
+}
+/// Which cells of row `j` the way passes over, out of those from `left` to `right`. Its whole line counts, and a little to each side:
+/// a face that rounding still lets it hit is never left out.
+priv fn row_range(g: Heightfield, j: u64, q: GroundQuery, left: u64, right: u64) -> (u64, u64) {
+    let (p, w) = (q.r.from, q.r.way)
+    if w.x == 0.0 || w.z == 0.0 { return (left, right) }
+    let (px, pz, ox, oz, cell) = (p.x.to_f64(), p.z.to_f64(), g.origin.x.to_f64(), g.origin.z.to_f64(), g.cell.to_f64())
+    // how far a place along the way may be rounded: by heights too, for whoever looks down from very far up
+    let size = px.abs() + pz.abs() + ox.abs() + oz.abs() + cell * (g.cols + g.rows).to_f64() + p.y.abs().to_f64() + g.tall.to_f64()
+    let extra = q.radius.to_f64() + ON_IT.to_f64() + size * 0.00001
+    let slope = w.x.to_f64() / w.z.to_f64()
+    let back = px + (oz + j.to_f64() * cell - extra - pz) * slope
+    let front = px + (oz + (j + 1).to_f64() * cell + extra - pz) * slope
+    let low = ((back.min(front) - extra - ox) / cell).floor()
+    let high = ((back.max(front) + extra - ox) / cell).floor() + 1.0
+    if !(low < right.to_f64() && high > left.to_f64()) { return (left, left) }
+    (low.max(left.to_f64()).to_u64(), high.min(right.to_f64()).to_u64())
+}
+impl Ground for Heightfield {
+    fn material(g: Self, i: u64) -> Surface { g.surface }
+    fn face_up(g: Self, i: u64) -> f32 {
+        let k = i / 2
+        let (a, b) = grid_cell(g, k % (g.cols - 1), k / (g.cols - 1))
+        face_normal(if i % 2 == 0 { a } else { b }).y
+    }
+    fn trace(g: Self, mut q: GroundQuery) {
+        let (p, w) = (q.r.from, q.r.way)
+        let (left, right) = grid_range(g.origin.x, g.cell, g.cols, p.x, w.x, q)
+        let (back, front) = grid_range(g.origin.z, g.cell, g.rows, p.z, w.z, q)
+        for j in back..front {
+            let (first, end) = row_range(g, j, q, left, right)
+            for i in first..end {
+                let (a, b) = grid_cell(g, i, j)
+                let index = (j * (g.cols - 1) + i) * 2
+                try_face(mut q, a, index)
+                try_face(mut q, b, index + 1)
+            }
+        }
+    }
+}
+pub fn Heightfield.ray(g: Heightfield, r: Ray, most: f32) -> Option<Hit> { on_ground_ray(g, r, 0.0, most) }
+pub fn Heightfield.first_ball(g: Heightfield, r: Ray, radius: f32, most: f32) -> Option<Hit> { on_ground_ray(g, r, radius, most) }

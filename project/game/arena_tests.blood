@@ -1,0 +1,33 @@
+namespace game
+test "close evasion line" {
+ let f=Foe {boss:true,moveid:2}
+ assert danger(f,v(4.2,0.0,1.28))==true
+ assert danger(f,v(-4.2,0.0,1.31))==false
+}
+test "checkpoint keeps chosen fighter" {
+ let g=Play {state:.Lost,hero:2,bank:2130,points:5300,hp:0,stage:3}
+ reset(mut g)
+ assert g.hero==2
+ assert g.hp==8
+ assert g.stage==3
+ assert g.points==2130
+}
+test "one dash for a held button" {
+ let g=Play {}
+ reset(mut g)
+ let s=kit.Sound.new(registered())
+ let held=kit.holding([7])
+ fight(mut g,kit.Input {now:kit.Moves {held}},mut s)
+ assert g.dash==20
+ fight(mut g,kit.Input {now:kit.Moves {held},before:held},mut s)
+ assert g.dash==19
+}
+test "death army heals and drains meter" {
+ let g=Play {hero:2}
+ reset(mut g)
+ g.hp=4;g.energy=100
+ let s=kit.Sound.new(registered())
+ fight(mut g,kit.Input {now:kit.Moves {held:kit.holding([8])}},mut s)
+ assert g.hp==6
+ assert g.energy==0
+}

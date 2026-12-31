@@ -1,0 +1,92 @@
+[
+  {
+    "src": "../../v18.wav",
+    "out": "voice18.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "0.618685"
+        }
+      ],
+      "format": {
+        "duration": "0.618685"
+      }
+    }
+  },
+  {
+    "src": "../../v49.wav",
+    "out": "voice49.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "1.344014"
+        }
+      ],
+      "format": {
+        "duration": "1.344014"
+      }
+    }
+  },
+  {
+    "src": "../../v32.wav",
+    "out": "voice32.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "1.301338"
+        }
+      ],
+      "format": {
+        "duration": "1.301338"
+      }
+    }
+  },
+  {
+    "src": "../../v23.wav",
+    "out": "voice23.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "1.194671"
+        }
+      ],
+      "format": {
+        "duration": "1.194671"
+      }
+    }
+  },
+  {
+    "src": "../../v40.wav",
+    "out": "voice40.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "1.578685"
+        }
+      ],
+      "format": {
+        "duration": "1.578685"
+      }
+    }
+  }
+]

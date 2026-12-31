@@ -1,0 +1,72 @@
+namespace game
+fn who(k:u32)->str {if k==0 {"JET"} else if k==1 {"MUSE NOVA"} else if k==2 {"SAVANNAH"} else {"TECTON"}}
+fn artname(k:u32)->str {if k==0 {"PORTA"} else if k==1 {"HOLY FIGHTER"} else if k==2 {"DEATH ARMY"} else {"PHASE AXES"}}
+fn hud(g:Play,mut w:kit.Words) {
+ let dark=kit.rgb(0x09091E)
+ let cream=kit.rgb(0xFFF3DD)
+ let mint=kit.rgb(0x62FFD3)
+ let red=kit.rgb(0xFF405B)
+ let gold=kit.rgb(0xFFCC6B)
+ let name=who(g.hero)
+ let skill=artname(g.hero)
+ let level=g.stage+1
+ let title=if level==1 {"NIGHT HUNT"} else if level==2 {"PERFECT AIM"} else if level==3 {"HARD LIGHT"} else if level==4 {"UNDEAD ARMY"} else {"WINGS OF FAITH"}
+ if g.state==.Menu {
+  w.box(.Top,0.0,2.1,48.0,4.8,0.0,dark)
+  w.text(.Top,0.0,3.1,2.4,gold,"D R E A M   A N I M E   /   3 D")
+  w.text(.Top,0.0,8.8,8.1,dark,"BLOOD EMERALD CITY")
+  w.text(.Top,0.0,8.1,8.1,cream,"BLOOD EMERALD CITY")
+  w.box(.Top,0.0,18.6,32.0,0.46,0.0,mint)
+  for j in 0..4u32 {
+   let a=who(j)
+   let x=j.to_f32()*23.5-35.25
+   let n=j+1
+   w.box(.Top,x,72.2,22.8,6.3,0.21,if g.hero==j {mint} else {dark})
+   w.text(.Top,x,73.7,2.54,if g.hero==j {dark} else {cream},"${n}  ${a}")
+  }
+  w.box(.Top,0.0,81.1,76.0,7.0,0.22,dark)
+  w.text(.Top,0.0,82.8,3.04,cream,"ENTER   STORY     /     F   ARCADE")
+  w.text(.Top,0.0,90.1,2.62,mint,"1 - 4    SELECT OR SWAP IN BATTLE")
+  return
+ }
+ if g.ready || g.state!=.Playing {
+  let won=g.state==.Won
+  let lost=g.state==.Lost
+  w.box(.Top,0.0,15.0,96.0,67.0,0.48,dark.faded(0.94))
+  w.box(.Top,0.0,15.0,96.0,0.68,0.0,if lost {red} else {mint})
+  w.text(.Top,0.0,19.1,2.9,gold,"0${level}  /  05       +       ${g.points} PTS")
+  w.text(.Top,0.0,25.4,6.18,cream,if won {"DREAM RECORDED"} else if lost {"FALLEN"} else {title})
+  let mission=if level==1 {"Clear 4 waves. Dodge the red circles."} else if level==2 {"Hunt the Alpha Omega. Jet gets a bonus."} else if level==3 {"Dodge the slam. Tecton gets a bonus."} else if level==4 {"Escape the red lanes. Savannah gets a bonus."} else {"Break his guard. Muse Nova gets a bonus."}
+  w.text(.Top,0.0,36.0,2.96,cream,if won {"The Alpha Omega flies free. The alarm rings."} else if lost {"Retry this fight with ${g.bank} banked points."} else {mission})
+  if !won {
+   w.text(.Top,0.0,43.3,2.95,mint,"${name}    /    ${skill}     [1-4 SWAP]")
+   w.text(.Top,0.0,50.1,2.65,cream,"WASD   Move     SPACE   Hold to attack")
+   w.text(.Top,0.0,55.0,2.65,cream,"SHIFT   Dash     E   Special at full meter")
+   w.text(.Top,0.0,60.2,2.47,gold,if g.hero==0 {"Close range  /  Warp and strike"} else if g.hero==1 {"Long range  /  Summon a holy fighter"} else if g.hero==2 {"Wide slash  /  Stun and heal 2 HP"} else {"Twin axes  /  Heavy burst damage"})
+  } else {
+   w.text(.Top,0.0,46.0,3.1,mint,"5 ROOFTOPS    /    ${g.uses} SPECIALS")
+   w.text(.Top,0.0,54.2,2.63,cream,"T   Title       F   New arcade run")
+  }
+  w.box(.Top,0.0,68.3,56.0,8.1,0.29,mint)
+  w.text(.Top,0.0,70.1,3.59,dark,if won {"ENTER   REPLAY"} else if lost {"ENTER   RETRY"} else {"ENTER   FIGHT"})
+  return
+ }
+ let boss=g.foes[0]
+ let progress=if g.stage==0 {g.kills.to_f32()/16.0} else {boss.hp.to_f32()/cap(g.stage).to_f32()}
+ let enemy=if g.stage==0 {"HUNT  ${g.kills}/16"} else if boss.hp==0 {"CLEAR GUARDS"} else {"ALPHA OMEGA"}
+ w.box(.Top,0.0,1.6,97.0,10.3,0.28,dark.faded(0.94))
+ w.text(.Top,-32.2,2.76,2.85,mint,"${name}")
+ w.text(.Top,0.0,2.76,2.7,cream,"0${level}   ${g.points} PTS")
+ w.text(.Top,32.2,2.76,2.68,cream,enemy)
+ for j in 0..8u32 {w.box(.Top,-44.76+3.6*j.to_f32(),7.49,3.12,2.05,0.09,if j<g.hp {mint} else {kit.rgb(0x632744)})}
+ w.bar(.Top,32.2,7.54,27.4,1.97,progress,red)
+ w.text(.Top,0.0,7.0,2.29,gold,"CHAIN   x${g.chain}")
+ let warn=false
+ for f in g.foes {if f.hp>0 && f.clock<=31 && danger(f,g.pos) {warn=true}}
+ w.box(.Top,0.0,87.4,96.0,10.9,0.22,dark.faded(0.96))
+ w.bar(.Top,-30.5,88.64,30.0,1.51,g.energy.to_f32()/100.0,gold)
+ w.bar(.Top,30.5,88.64,30.0,1.51,1.0-g.cool.to_f32()/48.0,mint)
+ w.text(.Top,-30.5,92.4,2.45,gold,if g.energy==100 {"E  ${skill}!"} else {"E  ${g.energy}% POWER"})
+ w.text(.Top,30.5,92.4,2.45,mint,if g.cool==0 {"SHIFT  DASH"} else {"RECHARGING"})
+ w.text(.Top,0.0,90.1,2.77,if warn {red} else {cream},if g.clear>0 {"STAGE CLEAR"} else if g.special>0 {skill} else if warn {"EVADE!"} else if g.hit>29 {"HIT  -1"} else {"SPACE  ATK"})
+}

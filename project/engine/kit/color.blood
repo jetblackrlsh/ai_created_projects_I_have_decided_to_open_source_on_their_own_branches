@@ -1,0 +1,29 @@
+/// Colours as people write them.
+///
+///     kit.rgb(0xFFCC00)               // red, green, blue, two digits each
+///     kit.rgb(0x000000).faded(0.5)    // half see-through; only for words and boxes
+namespace kit
+
+@derive(Copy, Eq, Show)
+pub struct Color { pub r: u8 = 0, pub g: u8 = 0, pub b: u8 = 0, pub a: u8 = 255 }
+
+pub fn rgb(hex: u32) -> Color { Color { r: (hex >> 16 & 255).to_u8(), g: (hex >> 8 & 255).to_u8(), b: (hex & 255).to_u8() } }
+/// 1 as it is, 0 not to be seen.
+pub fn Color.faded(c: Color, k: f32) -> Color { Color { a: (c.a.to_f32() * k.clamp(0.0, 1.0) + 0.5).to_u8(), ..c } }
+/// From one colour to another, as the eye sees them.
+pub fn Color.mix(a: Color, b: Color, k: f32) -> Color {
+    Color { r: part(a.r, b.r, k), g: part(a.g, b.g, k), b: part(a.b, b.b, k), a: part(a.a, b.a, k) }
+}
+priv fn part(x: u8, y: u8, k: f32) -> u8 { (x.to_f32() + (y.to_f32() - x.to_f32()) * k.clamp(0.0, 1.0) + 0.5).to_u8() }
+/// Red, green and blue as light, 0 to 1: what shading reckons with. The formula of the sRGB standard (IEC 61966-2-1).
+pub fn Color.light(c: Color) -> Vec3 { vec3(as_light(c.r), as_light(c.g), as_light(c.b)) }
+priv fn as_light(v: u8) -> f32 {
+    let x = v.to_f32() / 255.0
+    if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).pow(2.4) }
+}
+/// `RRGGBBAA`.
+pub fn Color.hex(c: Color) -> str {
+    let s = ""
+    for v in [c.r, c.g, c.b, c.a] { std.text.push_hex_u64_upper(mut s, v.to_u64(), 2) }
+    s
+}

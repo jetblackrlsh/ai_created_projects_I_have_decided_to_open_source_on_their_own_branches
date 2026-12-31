@@ -1,0 +1,9 @@
+hold arcade 1
+expect reel = 0
+wait 3
+hold begin 1
+hold muse+strike 190
+expect score >= 100
+expect hero = 2
+hold title 1
+expect state = menu

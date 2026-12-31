@@ -1,0 +1,519 @@
+/// Balls, blocks, cylinders and capsules, turned any way: do they touch, how far is it, what does a ray hit.
+///
+///     let floor = kit.block(kit.vec3(0.0, -0.5, 0.0), kit.vec3(20.0, 1.0, 20.0))    // its middle, its whole size
+///     let coin = kit.ball(kit.vec3(3.0, 1.0, 0.0), 0.5)
+///     if coin.touches(kit.ball(player, 0.4)) { .. }
+///     let up = kit.ramp(kit.vec3(0.0, 0.0, -4.0), kit.vec3(0.0, 2.0, -8.0), 3.0, 0.3)   // its top goes from here to there
+///     let hull = kit.block(ship, kit.vec3(4.0, 2.0, 9.0)).turned(turn)
+///     if kit.ray(eye, way).first([floor, coin], 50.0) is .Some(hit) { hit.which, hit.at, hit.far }
+///
+/// All of them are a `Solid`, so a level is one `Vec<kit.Solid>` that the walker, the camera and the rays share.
+namespace kit
+
+@derive(Copy, Eq, Show)
+pub enum Form {
+    Ball { radius: f32 }
+    /// `half`: half its size along each side.
+    Block { half: Vec3 }
+    /// Stands upright until it is turned. `half`: half its height.
+    Cylinder { radius: f32, half: f32 }
+    /// Half the straight stretch between the centres of its ends.
+    Capsule { radius: f32, half: f32 }
+}
+
+/// What a solid is made of. The walker reads grip. The game decides what a tag and a bounce do.
+@derive(Copy, Eq, Show)
+pub struct Surface {
+    pub tag: u32 = 0
+    pub grip: f32 = 1.0
+    pub bounce: f32 = 0.0
+}
+
+pub fn Solid.of(s: Solid, surface: Surface) -> Solid { Solid { surface, ..s } }
+
+@derive(Copy, Eq, Show)
+pub struct Solid {
+    pub form: Form
+    pub middle: Vec3
+    /// Turned about the vertical, radians, positive to the left.
+    pub yaw: f32 = 0.0
+    /// Tilted: any turn at all, made before the yaw. Its length doesn't matter.
+    pub turn: Turn = Turn {}
+    pub surface: Surface = Surface {}
+}
+
+/// Lengths below 0 count as 0. One that is no number stays none: such a solid touches nothing, and the picture tells of
+/// it (check.blood).
+priv fn long(x: f32) -> f32 { if x < 0.0 { 0.0 } else { x } }
+
+pub fn ball(middle: Vec3, radius: f32) -> Solid { Solid { middle, form: Form.Ball { radius: long(radius) } } }
+/// `size` is the whole size: width (x), height (y), depth (z).
+pub fn block(middle: Vec3, size: Vec3) -> Solid {
+    Solid { middle, form: Form.Block { half: vec3(long(size.x * 0.5), long(size.y * 0.5), long(size.z * 0.5)) } }
+}
+pub fn cylinder(middle: Vec3, radius: f32, height: f32) -> Solid {
+    Solid { middle, form: Form.Cylinder { radius: long(radius), half: long(height * 0.5) } }
+}
+/// A cylinder with round ends. Height includes both ends. Below a diameter it is a ball.
+pub fn capsule(middle: Vec3, radius: f32, height: f32) -> Solid {
+    let r = long(radius)
+    Solid { middle, form: Form.Capsule { radius: r, half: long(height * 0.5 - r) } }
+}
+/// The same, turned to this yaw.
+pub fn Solid.facing(s: Solid, yaw: f32) -> Solid { Solid { yaw, ..s } }
+/// The same with this turn in place of the one it had. The yaw stays and comes after it: a block tilted by
+/// `kit.turn_about(kit.RIGHT, 0.3)` rises ahead, and `facing` then says where ahead is. With a yaw of 0 it is the whole turn, as for
+/// a part of a ship.
+pub fn Solid.turned(s: Solid, turn: Turn) -> Solid { Solid { turn, ..s } }
+/// The same at another place.
+pub fn Solid.moved_to(s: Solid, middle: Vec3) -> Solid { Solid { middle, ..s } }
+
+/// A block to walk up: the middle of its top goes from `from` to `to`, `wide` to both sides, and `thick` lies below that.
+pub fn ramp(from: Vec3, to: Vec3, wide: f32, thick: f32) -> Solid {
+    let way = to.minus(from)
+    let s = block(Vec3 {}, vec3(wide, thick, way.length())).turned(turn_about(RIGHT, std.f32.atan2(way.y, way.level().length()))).facing(yaw_of(way))
+    s.moved_to(from.mix(to, 0.5).minus(shows(s, UP).times(long(thick) * 0.5)))
+}
+
+/// Four walls round a room of `wide` (x) by `deep` (z) metres inside, `high`, standing on y = 0 round the middle of the
+/// world. In this order: right, left, ahead, back. Somewhere else: `s.moved_to(s.middle.plus(there))` for each.
+pub fn walls(wide: f32, deep: f32, high: f32, thick: f32) -> Vec<Solid> {
+    let (wide, deep, high, thick) = (long(wide), long(deep), long(high), long(thick))
+    let (x, z) = ((wide + thick) * 0.5, (deep + thick) * 0.5)
+    // the first two reach round the corners
+    let (side, end) = (vec3(thick, high, deep + thick * 2.0), vec3(wide, high, thick))
+    [block(vec3(x, high * 0.5, 0.0), side), block(vec3(-x, high * 0.5, 0.0), side), block(vec3(0.0, high * 0.5, -z), end), block(vec3(0.0, high * 0.5, z), end)]
+}
+/// The same with a floor, which comes first: its top is y = 0, and it is a metre thick and reaches under the walls.
+pub fn room(wide: f32, deep: f32, high: f32, thick: f32) -> Vec<Solid> {
+    let (wide, deep, high, thick) = (long(wide), long(deep), long(high), long(thick))
+    let all = [block(vec3(0.0, -0.5, 0.0), vec3(wide + thick * 2.0, 1.0, deep + thick * 2.0))]
+    for w in walls(wide, deep, high, thick) { all.push(w) }
+    all
+}
+
+// Whoever has no `turn` is reckoned exactly as before there was one, so that no old game goes another way by a last digit.
+priv fn upright(s: Solid) -> bool { s.turn == (Turn {}) }
+/// A way in the world as the solid sees it, and back.
+priv fn sees(s: Solid, way: Vec3) -> Vec3 { if upright(s) { way.turned(-s.yaw) } else { spun(s.turn.back(), way.turned(-s.yaw)) } }
+priv fn shows(s: Solid, way: Vec3) -> Vec3 { if upright(s) { way.turned(s.yaw) } else { spun(s.turn, way).turned(s.yaw) } }
+/// `Turn.apply` for a turn of any length: a solid is never stretched by one that isn't tidy. No number in it stays none.
+priv fn spun(t: Turn, v: Vec3) -> Vec3 {
+    let square = t.x * t.x + t.y * t.y + t.z * t.z + t.w * t.w
+    if !(square > 0.000001 && square < 1000000.0) { return solid_turn(t).apply(v) }
+    let q = vec3(t.x, t.y, t.z)
+    let c = q.cross(v).times(2.0 / square)
+    v.plus(c.times(t.w)).plus(q.cross(c))
+}
+/// Scale first so that even a very short or long turn gives the same axes. A zero turn has no axes.
+priv fn solid_turn(t: Turn) -> Turn {
+    let k = t.x.abs().max(t.y.abs()).max(t.z.abs()).max(t.w.abs())
+    if !(k > 0.0 && k.is_finite()) { return Turn { w: std.f32.NAN } }
+    let a = Turn { x: t.x / k, y: t.y / k, z: t.z / k, w: t.w / k }
+    if !(a.x + a.y + a.z + a.w).is_finite() { return Turn { w: std.f32.NAN } }
+    a.tidy()
+}
+/// A ball is the same however it is turned.
+priv fn Solid.felt(s: Solid) -> Solid { if s.form is .Ball { .. } { Solid { turn: Turn {}, ..s } } else { s } }
+
+/// Its box along the axes, however it is turned: lowest corner, highest corner.
+pub fn Solid.bounds(s: Solid) -> (Vec3, Vec3) {
+    let h = if upright(s.felt()) { s.upright_reach() } else { s.turned_reach() }
+    (s.middle.minus(h), s.middle.plus(h))
+}
+/// How far it reaches along each axis.
+priv fn Solid.upright_reach(s: Solid) -> Vec3 {
+    match s.form {
+        .Ball { radius } => vec3(radius, radius, radius)
+        .Capsule { radius, half } => vec3(radius, half + radius, radius)
+        .Cylinder { radius, half } => vec3(radius, half, radius)
+        .Block { half } => {
+            let (si, co) = (s.yaw.sin().abs(), s.yaw.cos().abs())
+            vec3(half.x * co + half.z * si, half.y, half.x * si + half.z * co)
+        }
+    }
+}
+priv fn Solid.turned_reach(s: Solid) -> Vec3 {
+    let (x, y, z) = (shows(s, RIGHT), shows(s, UP), shows(s, vec3(0.0, 0.0, 1.0)))
+    match s.form {
+        .Ball { radius } => vec3(radius, radius, radius)
+        .Block { half } => sizes(x).times(half.x).plus(sizes(y).times(half.y)).plus(sizes(z).times(half.z))
+        .Capsule { radius, half } => sizes(y).times(half).plus(vec3(radius, radius, radius))
+        // along an axis the lid reaches as far as the cylinder's own axis leans away from it
+        .Cylinder { radius, half } => sizes(y).times(half).plus(vec3(vec3(0.0, y.y, y.z).length(), vec3(y.x, 0.0, y.z).length(), vec3(y.x, y.y, 0.0).length()).times(radius))
+    }
+}
+priv fn sizes(v: Vec3) -> Vec3 { vec3(v.x.abs(), v.y.abs(), v.z.abs()) }
+
+/// The spot of a surface that is nearest to a point.
+@derive(Copy, Eq, Show)
+pub struct Near {
+    pub at: Vec3
+    /// Straight out of the surface there, one metre long.
+    pub normal: Vec3
+    /// From the surface to the point. Below 0: the point is inside, so deep.
+    pub far: f32
+}
+
+pub fn Solid.nearest(s: Solid, point: Vec3) -> Near {
+    let s = s.felt()
+    let p = sees(s, point.minus(s.middle))
+    let n = match s.form {
+        .Ball { radius } => {
+            let normal = p.unit_or(UP)
+            Near { at: normal.times(radius), normal, far: p.length() - radius }
+        }
+        .Block { half } => nearest_block(p, half)
+        .Capsule { radius, half } => {
+            if !half.is_finite() || !p.is_finite() { return nowhere(p) }
+            let axis = vec3(0.0, within(p.y, half), 0.0)
+            let away = p.minus(axis)
+            let normal = away.unit_or(RIGHT)
+            Near { at: axis.plus(normal.times(radius)), normal, far: away.length() - radius }
+        }
+        .Cylinder { radius, half } => nearest_cylinder(p, radius, half)
+    }
+    Near { at: shows(s, n.at).plus(s.middle), normal: shows(s, n.normal), far: n.far }
+}
+
+priv fn sign(x: f32) -> f32 { if x < 0.0 { -1.0 } else { 1.0 } }
+
+/// So near to a surface the way to it is only rounding, and the side's own normal counts.
+priv const ON_IT: f32 = 0.00001
+
+/// The number between -half and half that is nearest.
+priv fn within(x: f32, half: f32) -> f32 { if x.abs() <= half { x } else if x < 0.0 { -half } else { half } }
+
+/// For what isn't at a real place or has no real size: near to nothing.
+priv fn nowhere(p: Vec3) -> Near { Near { at: p, normal: UP, far: std.f32.NAN } }
+
+priv fn nearest_block(p: Vec3, half: Vec3) -> Near {
+    let q = vec3(p.x.abs() - half.x, p.y.abs() - half.y, p.z.abs() - half.z)
+    if q.x.is_nan() || q.y.is_nan() || q.z.is_nan() { return nowhere(p) }
+    let on = vec3(within(p.x, half.x), within(p.y, half.y), within(p.z, half.z))
+    if q.x > 0.0 || q.y > 0.0 || q.z > 0.0 {
+        let away = p.minus(on)
+        if away.length() > ON_IT { return Near { at: on, normal: away.unit(), far: away.length() } }
+    }
+    // inside or on it: out through the nearest side, and through the top if two are equally near
+    if q.y >= q.x && q.y >= q.z { return Near { at: vec3(on.x, sign(p.y) * half.y, on.z), normal: vec3(0.0, sign(p.y), 0.0), far: q.y } }
+    if q.x >= q.z { return Near { at: vec3(sign(p.x) * half.x, on.y, on.z), normal: vec3(sign(p.x), 0.0, 0.0), far: q.x } }
+    Near { at: vec3(on.x, on.y, sign(p.z) * half.z), normal: vec3(0.0, 0.0, sign(p.z)), far: q.z }
+}
+
+priv fn nearest_cylinder(p: Vec3, radius: f32, half: f32) -> Near {
+    let round = p.level()
+    let r = round.length()
+    let out = round.unit_or(RIGHT)
+    let (qr, qy) = (r - radius, p.y.abs() - half)
+    if qr.is_nan() || qy.is_nan() { return nowhere(p) }
+    let (side, high) = (out.times(r.min(radius)), within(p.y, half))
+    if qr > 0.0 || qy > 0.0 {
+        let at = vec3(side.x, high, side.z)
+        let away = p.minus(at)
+        if away.length() > ON_IT { return Near { at, normal: away.unit(), far: away.length() } }
+    }
+    if qy >= qr { return Near { at: vec3(side.x, sign(p.y) * half, side.z), normal: vec3(0.0, sign(p.y), 0.0), far: qy } }
+    let rim = out.times(radius)
+    Near { at: vec3(rim.x, high, rim.z), normal: out, far: qr }
+}
+
+/// Whether a point is inside or on the surface.
+pub fn Solid.holds(s: Solid, point: Vec3) -> bool { s.nearest(point).far <= 0.0 }
+
+/// How a ball lies in something: which way out, and how far.
+@derive(Copy, Eq, Show)
+pub struct Push { pub way: Vec3, pub deep: f32, pub at: Vec3 }
+
+/// Moving the ball by `way.times(deep)` parts the two. None: they don't touch.
+pub fn Solid.push_out(s: Solid, middle: Vec3, radius: f32) -> Option<Push> {
+    let n = s.nearest(middle)
+    if !(n.far < radius) { return .None }
+    .Some(Push { way: n.normal, deep: radius - n.far, at: n.at })
+}
+
+/// Whether two solids touch, however they are turned. Exact for upright blocks and cylinders and for a ball with anything; a capsule or tilted pair
+/// touches from a hundredth of a millimetre on. What isn't at a real place touches nothing.
+pub fn Solid.touches(a: Solid, b: Solid) -> bool {
+    let ball = a.form is .Ball { .. } || b.form is .Ball { .. }
+    if !ball && !(upright(a) && upright(b)) { return tilted_touch(a, b) }
+    match (a.form, b.form) {
+        (.Ball { radius }, _) => b.nearest(a.middle).far <= radius
+        (_, .Ball { radius }) => a.nearest(b.middle).far <= radius
+        (.Capsule { .. }, _) => tilted_touch(a, b)
+        (_, .Capsule { .. }) => tilted_touch(a, b)
+        (.Cylinder { radius: ra, half: ha }, .Cylinder { radius: rb, half: hb }) =>
+            (a.middle.y - b.middle.y).abs() <= ha + hb && a.middle.minus(b.middle).level().length() <= ra + rb
+        (.Block { half }, .Cylinder { radius, half: tall }) => block_and_cylinder(a, half, b, radius, tall)
+        (.Cylinder { radius, half: tall }, .Block { half }) => block_and_cylinder(b, half, a, radius, tall)
+        (.Block { half: ha }, .Block { half: hb }) =>
+            (a.middle.y - b.middle.y).abs() <= ha.y + hb.y && !parted(a, ha, b, hb) && !parted(b, hb, a, ha)
+    }
+}
+
+priv fn block_and_cylinder(a: Solid, half: Vec3, b: Solid, radius: f32, tall: f32) -> bool {
+    if !((a.middle.y - b.middle.y).abs() <= half.y + tall) { return false }
+    let p = b.middle.minus(a.middle).turned(-a.yaw).level()
+    let at = vec3(within(p.x, half.x), 0.0, within(p.z, half.z))
+    p.minus(at).length() <= radius
+}
+
+/// Whether a line along one of `a`'s sides, seen from above, runs between the two blocks.
+priv fn parted(a: Solid, ha: Vec3, b: Solid, hb: Vec3) -> bool {
+    let d = b.middle.minus(a.middle).turned(-a.yaw)
+    let (s, c) = ((b.yaw - a.yaw).sin().abs(), (b.yaw - a.yaw).cos().abs())
+    !(d.x.abs() <= ha.x + hb.x * c + hb.z * s && d.z.abs() <= ha.z + hb.x * s + hb.z * c)
+}
+
+@derive(Copy, Eq, Show)
+pub struct Ray { pub from: Vec3, pub way: Vec3 }
+@derive(Copy, Eq, Show)
+pub struct Hit {
+    /// Metres along the ray. 0 when it begins inside, and then `normal` points back along it.
+    pub far: f32
+    pub at: Vec3
+    pub normal: Vec3
+    /// Which one of the list, for `Ray.first`.
+    pub which: u64 = 0
+    pub surface: Surface = Surface {}
+}
+
+/// `way` may have any length but none at all: such a ray hits nothing, and neither does one with something that is no
+/// number in it.
+pub fn ray(from: Vec3, way: Vec3) -> Ray { Ray { from, way: way.unit() } }
+/// The ray from one point to another; how far apart they are is `from.far_from(to)`.
+pub fn ray_to(from: Vec3, to: Vec3) -> Ray { ray(from, to.minus(from)) }
+pub fn Ray.point(r: Ray, far: f32) -> Vec3 { r.from.plus(r.way.times(far)) }
+
+/// Where the ray crosses the horizontal plane at height `y`. None when it runs level, leads away from `y`,
+/// or has no finite crossing point.
+pub fn Ray.at_height(r: Ray, y: f32) -> Option<Vec3> {
+    if r.way == (Vec3 {}) || !r.way.is_finite() || !r.from.is_finite() || !y.is_finite() { return .None }
+    let wy = r.way.y.to_f64()
+    if wy.abs() < 1.0e-7 { return .None }
+    let far = (y.to_f64() - r.from.y.to_f64()) / wy
+    if !far.is_finite() || far < 0.0 { return .None }
+    let x = (r.from.x.to_f64() + r.way.x.to_f64() * far).to_f32()
+    let z = (r.from.z.to_f64() + r.way.z.to_f64() * far).to_f32()
+    if !(x.is_finite() && z.is_finite()) { return .None }
+    .Some(vec3(x, y, z))
+}
+
+/// So near to a surface a ray counts as beginning on it. Far from the world's middle places are rounded more.
+priv fn skin(at: Vec3, s: Solid) -> f32 { ((at.length() + s.middle.length()) * 0.0000005).max(0.0001) }
+
+/// Where the ray meets the solid, up to any distance. A ray that begins on the surface and leads away from it or along
+/// it doesn't meet it: so one can go on from `hit.at` to bounce, or to look for the light.
+pub fn Ray.hits(r: Ray, s: Solid) -> Option<Hit> {
+    let s = s.felt()
+    if r.way == (Vec3 {}) || !r.way.is_finite() || !r.from.is_finite() { return .None }
+    let (n, on) = (s.nearest(r.from), skin(r.from, s))
+    if !n.far.is_finite() { return .None }
+    if n.far < -on { return .Some(Hit { surface: s.surface, far: 0.0, at: r.from, normal: r.way.times(-1.0) }) }
+    if n.far <= on && r.way.dot(n.normal) >= 0.0 { return .None }
+    if n.far <= 0.0 { return .Some(Hit { surface: s.surface, far: 0.0, at: r.from, normal: n.normal }) }
+    let (p, w) = (sees(s, r.from.minus(s.middle)), sees(s, r.way))
+    let met = match s.form {
+        .Ball { radius } => ray_ball(p, w, radius)
+        .Block { half } => ray_block(p, w, half)
+        .Capsule { radius, half } => ray_capsule(p, w, radius, half)
+        .Cylinder { radius, half } => ray_cylinder(p, w, radius, half)
+    }
+    let .Some(m) = met else { return .None }
+    let far = m.0.to_f32()
+    if !far.is_finite() { return .None }
+    .Some(Hit { surface: s.surface, far, at: r.point(far), normal: shows(s, m.1) })
+}
+
+// How far, and the normal there; everything as the solid sees it. In f64: no square of an f32 is too big for it, and a
+// small thing far away isn't rounded off.
+priv const ENDLESS: f64 = std.f64.INFINITY
+
+/// The stretch of a line inside a ball round 0; for lines without a height inside a circle.
+priv fn through(p: Vec3, w: Vec3, radius: f32) -> Option<(f64, f64)> {
+    let (px, py, pz) = (p.x.to_f64(), p.y.to_f64(), p.z.to_f64())
+    let (wx, wy, wz) = (w.x.to_f64(), w.y.to_f64(), w.z.to_f64())
+    let (r, a) = (radius.to_f64(), wx * wx + wy * wy + wz * wz)
+    if a == 0.0 { return if px * px + py * py + pz * pz <= r * r { .Some((-ENDLESS, ENDLESS)) } else { .None } }
+    let b = (px * wx + py * wy + pz * wz) / a
+    // how far the line passes the middle
+    let (mx, my, mz) = (px - wx * b, py - wy * b, pz - wz * b)
+    let d = (r * r - (mx * mx + my * my + mz * mz)) / a
+    if !(d >= 0.0) { return .None }
+    .Some((-b - d.sqrt(), -b + d.sqrt()))
+}
+/// The stretch of a line between two walls at -half and half.
+priv fn between(p: f32, w: f32, half: f32) -> Option<(f64, f64)> {
+    if w == 0.0 { return if p.abs() <= half { .Some((-ENDLESS, ENDLESS)) } else { .None } }
+    let (at, k, h) = (p.to_f64(), w.to_f64(), half.to_f64())
+    let (a, b) = ((-h - at) / k, (h - at) / k)
+    .Some((a.min(b), a.max(b)))
+}
+
+priv fn ray_ball(p: Vec3, w: Vec3, radius: f32) -> Option<(f64, Vec3)> {
+    let .Some(part) = through(p, w, radius) else { return .None }
+    if !(part.1 >= 0.0) { return .None }
+    let far = part.0.max(0.0)
+    .Some((far, p.plus(w.times(far.to_f32())).unit_or(w.times(-1.0))))
+}
+
+priv fn ray_block(p: Vec3, w: Vec3, half: Vec3) -> Option<(f64, Vec3)> {
+    let (from, to) = (0.0f64, ENDLESS)
+    let normal = w.times(-1.0)
+    for (a, b, h, side) in [(p.x, w.x, half.x, RIGHT), (p.y, w.y, half.y, UP), (p.z, w.z, half.z, vec3(0.0, 0.0, 1.0))] {
+        let .Some(part) = between(a, b, h) else { return .None }
+        // the side it comes to last is the one it goes in by
+        if part.0 > from { from = part.0 ; normal = side.times(-sign(b)) }
+        to = to.min(part.1)
+    }
+    if from <= to { .Some((from, normal)) } else { .None }
+}
+
+priv fn ray_cylinder(p: Vec3, w: Vec3, radius: f32, half: f32) -> Option<(f64, Vec3)> {
+    let .Some(part) = between(p.y, w.y, half) else { return .None }
+    // the circle seen from above
+    let .Some(round) = through(p.level(), w.level(), radius) else { return .None }
+    let (from, to) = (part.0.max(0.0), part.1.min(round.1))
+    let normal = UP.times(-sign(w.y))
+    if round.0 > from { from = round.0 ; normal = p.plus(w.times(from.to_f32())).level().unit_or(w.times(-1.0)) }
+    if from <= to { .Some((from, normal)) } else { .None }
+}
+
+/// From outside, the first entry into any of the three pieces is on the outside of the whole.
+priv fn ray_capsule(p: Vec3, w: Vec3, radius: f32, half: f32) -> Option<(f64, Vec3)> {
+    if half == 0.0 { return ray_ball(p, w, radius) }
+    let best = ray_cylinder(p, w, radius, half)
+    for y in [half, -half] {
+        if ray_ball(p.minus(UP.times(y)), w, radius) is .Some(hit) {
+            if best is .Some(old) { if old.0 <= hit.0 { continue } }
+            best = .Some(hit)
+        }
+    }
+    best
+}
+
+/// Half a box about the start that covers the whole trip, including the ball. Leave room for the last
+/// few bits lost in adding the trip to a distant start, turning it, and testing a grazing touch.
+priv fn reach_of(from: Vec3, way: Vec3, most: f32, radius: f32) -> Vec3 {
+    let d = way.times(most)
+    let pad = radius + ON_IT + (from.length() + d.length() + radius) * 0.00001
+    vec3(d.x.abs() + pad, d.y.abs() + pad, d.z.abs() + pad)
+}
+
+/// Cheap even for a turned block: the sum of its two horizontal half sizes covers any turn.
+/// Only rule out a sure miss. Leave odd numbers to the exact tests.
+@inline
+priv fn outside(s: Solid, from: Vec3, reach: Vec3) -> bool {
+    let (wide, high) = match s.form {
+        .Ball { radius } => (radius.abs(), radius.abs())
+        .Capsule { radius, half } => (radius.abs(), radius.abs() + half.abs())
+        .Cylinder { radius, half } => (radius.abs(), half.abs())
+        .Block { half } => (half.x.abs() + half.z.abs(), half.y.abs())
+    }
+    if !s.middle.is_finite() || !s.yaw.is_finite() || !(wide + high).is_finite() { return false }
+    let d = from.minus(s.middle)
+    // A tilt can put any part of the height into either horizontal axis, or the other way round.
+    let (across, up) = if upright(s) { (wide, high) } else { (wide + high, wide + high) }
+    let across = across * 1.00001
+    d.x.abs() > reach.x + across || d.y.abs() > reach.y + up * 1.00001 || d.z.abs() > reach.z + across
+}
+
+/// The first one of many that the ray meets within `most` metres.
+pub fn Ray.first(r: Ray, solids: [Solid], most: f32) -> Option<Hit> {
+    let best: Option<Hit> = .None
+    let limit = most
+    let reach = reach_of(r.from, r.way, most, 0.0)
+    for i in 0..solids.len() {
+        if outside(solids[i], r.from, reach) { continue }
+        if r.hits(solids[i]) is .Some(h) {
+            if h.far < limit || (h.far == limit && best.is_none()) {
+                limit = h.far
+                best = .Some(Hit { which: i, ..h })
+            }
+        }
+    }
+    best
+}
+
+/// Whether nothing stands between two points. Either may lie on a surface; inside something one sees nothing, and from or
+/// to a place that is none neither.
+pub fn can_see(from: Vec3, to: Vec3, solids: [Solid]) -> bool {
+    if !from.is_finite() || !to.is_finite() { return false }
+    let r = ray_to(from, to)
+    if r.way == (Vec3 {}) {
+        let reach = reach_of(from, r.way, 0.0, 0.0)
+        for s in solids { if !outside(s, from, reach) && s.nearest(from).far < -skin(from, s) { return false } }
+        return true
+    }
+    let far = from.far_from(to)
+    r.first(solids, (far - (far * 0.000001).max(0.0002)).max(0.0)).is_none()
+}
+
+/// Where a ball that flies along the ray first touches one of the solids, within `most` metres: a ray as thick as the
+/// ball. `far` is how far its middle gets, `at` where it touches. What it only slides along or leaves doesn't count.
+///
+///     if kit.ray(shot.at, shot.way).first_ball(0.1, level, speed * kit.STEP) is .Some(hit) { .. }
+pub fn Ray.first_ball(r: Ray, radius: f32, solids: [Solid], most: f32) -> Option<Hit> {
+    if r.way == (Vec3 {}) || !r.way.is_finite() || !r.from.is_finite() { return .None }
+    first_met(r.from, long(radius), r.way, most, solids, .None)
+}
+
+/// The same for the kit's own parts: `way` is one metre long, and `but` is one of the list that doesn't count.
+priv fn first_met(from: Vec3, radius: f32, way: Vec3, most: f32, solids: [Solid], but: Option<u64>) -> Option<Hit> {
+    let best: Option<Hit> = .None
+    let limit = most
+    let reach = reach_of(from, way, most, radius)
+    for i in 0..solids.len() {
+        if but == .Some(i) || outside(solids[i], from, reach) { continue }
+        if meets(solids[i], from, radius, way, limit) is .Some(h) {
+            if h.far < limit || best.is_none() {
+                limit = h.far
+                best = .Some(Hit { which: i, ..h })
+            }
+        }
+    }
+    best
+}
+
+/// Who touches something and goes along it closes in on it by rounding: by less than this for each metre, and by less
+/// than this in all, metres.
+priv const GRAZE: f32 = 0.0001
+
+/// Everything here is convex, so along a line the gap to it is a hollow curve: it never shrinks faster than it does now.
+/// So if it can't be used up on the rest of the way, there is no touch; and else going on by what is left at the speed of
+/// now gets nearer and nearer and never past the touch, however thin the solid and however long the way.
+priv fn meets(s: Solid, from: Vec3, radius: f32, way: Vec3, most: f32) -> Option<Hit> {
+    if !(most >= 0.0) { return .None }
+    let far: f32 = 0.0
+    let n = s.nearest(from)
+    for _ in 0..32u32 {
+        let (gap, closing) = (n.far - radius, -n.normal.dot(way))
+        if gap <= ON_IT {
+            if !(closing > GRAZE || closing * (most - far) > GRAZE) { return .None }
+            break
+        }
+        if !(closing * (most - far) >= gap) { return .None }
+        far += gap / closing
+        n = s.nearest(from.plus(way.times(far)))
+    }
+    // Very far out places are so coarse that the last bit of the gap never closes. It is still a touch: nothing goes on
+    // through what it is about to meet.
+    .Some(Hit { surface: s.surface, far, at: n.at, normal: n.normal })
+}
+
+/// Where the ray meets a triangle. Only its front side counts: the one where a, b, c run against the clock.
+pub fn Ray.hits_triangle(r: Ray, a: Vec3, b: Vec3, c: Vec3) -> Option<Hit> {
+    let (ab, ac) = (b.minus(a), c.minus(a))
+    let normal = ab.cross(ac)
+    let steep = -r.way.dot(normal)
+    if !(steep > 0.0) { return .None }
+    if !r.way.is_finite() || !r.from.is_finite() { return .None }
+    let to = r.from.minus(a)
+    let far = to.dot(normal) / steep
+    if !(far >= 0.0 && far.is_finite()) { return .None }
+    let e = r.way.times(-1.0).cross(to)
+    let v = ac.dot(e)
+    let w = -ab.dot(e)
+    if !(v >= 0.0 && w >= 0.0 && v + w <= steep) { return .None }
+    .Some(Hit { far, at: r.point(far), normal: normal.unit() })
+}

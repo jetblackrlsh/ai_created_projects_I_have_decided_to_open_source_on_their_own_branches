@@ -1,0 +1,20 @@
+hold arcade 1
+wait 4
+hold begin 1
+wait 1200
+expect state = lost
+expect hp = 0
+hold retry 1
+expect state = playing
+expect hp = 8
+expect kills = 0
+hold muse 1
+expect hero = 2
+hold savannah 1
+expect hero = 3
+hold tecton 1
+expect hero = 4
+hold jet 1
+expect hero = 1
+hold right+dodge 1
+expect sound.dash >= 1
