@@ -1,0 +1,239 @@
+/// A pose out of plain numbers, with nothing kept from one picture to the next: for a painter whose game holds what its figures do in its own
+/// state. The same `Act` gives the same pose, whatever was drawn before, so a replay, a tool that draws one picture in ten and a slow computer
+/// all show the same.
+namespace figure
+
+/// A clip at a moment. `once`: it stays at its end; else it repeats, whatever the body says.
+pub struct Cue { pub clip: str, pub at: f64, pub share: f32 = 1.0, pub once: bool = false }
+/// Clips on a joint and all that hangs on it. Their shares may add up to less than 1: the rest is what the body does. So a clip comes by a share that
+/// grows, and goes by `shows`, how much of all of them there is, 0 to 1. A cue that plays once goes by itself in the last `fade` seconds of its clip,
+/// and if that is short, it also comes faster than its share, so that it is seen in full.
+pub struct Over { pub from: str, pub cues: Vec<Cue>, pub shows: f32 = 1.0, pub fade: f64 = 0.2 }
+/// A joint whose front goes towards a place in the world, `most` radians at most away from the clip, and only so `much` of the way, 0 to 1.
+/// With a tip, turns the limb so that this joint further out points that way.
+pub struct Gaze { pub joint: str, pub tip: Option<str> = .None, pub to: model.Vec3, pub much: f32 = 1.0, pub most: f32 = 1.2 }
+
+/// A morph target weight in an `Act`, by its name in the file: 0 rest, 1 full, clamped to -4..4.
+pub struct Morph { pub name: str, pub weight: f32 }
+
+/// What a figure does in one picture. The shares of `cues` add up to 1.
+pub struct Act { pub cues: Vec<Cue>, pub over: Vec<Over> = [], pub gazes: Vec<Gaze> = [], pub reaches: Vec<Reach> = [], pub floors: Vec<Floor> = [], pub morphs: Vec<Morph> = [] }
+
+/// Poses it. `at`, `turn` and `size` are the figure's, as ever. What isn't in the file is left out: `Body.lacks` says what.
+pub fn Figure.act(mut f: Figure, b: Body, a: Act) {
+    if f.mark != b.mark { return }
+    f.clips_of(b, a)
+    if !a.floors.is_empty() { f.grounded(b, a, b.feet()) }
+    f.reaching(b, a.reaches)
+}
+fn Figure.clips_of(mut f: Figure, b: Body, a: Act) {
+    f.mix.clear(b.model)
+    for q in a.cues { f.cue(b, q, part(q.share)) }
+    // what hangs further out is laid on later
+    let order: Vec<(u64, u64)> = []
+    for i in 0..a.over.len() { if b.model.find_node(a.over[i].from) is .Some(j) { order.push((j, i)) } }
+    order.sort_by { (p: (u64, u64), q: (u64, u64)) -> std.Ordering => if p.0 < q.0 || (p.0 == q.0 && p.1 < q.1) { .Less } else if p == q { .Equal } else { .Greater } }
+    for (j, i) in order {
+        let first = f.mix.count()
+        // what is over doesn't count any more, so the next one comes over the body and not over a pose that stands still
+        let (parts, shows) = a.over[i].seen(b)
+        for k in 0..parts.len() { if parts[k] > 0.0 { f.cue(b, a.over[i].cues[k], parts[k]) } }
+        if f.mix.count() > first { f.mix.over(0, first, shows, b.model.branch(j)) }
+    }
+    f.mix.apply(b.model, .Sum, mut f.pose)
+    for (at, much) in f.shapes { f.pose.morphs[at] = much }
+    for m in a.morphs {
+        let .Some((slots, x)) = b.shape_slots(m.name, m.weight) else { continue }
+        for at in slots { f.pose.morphs[at] = x }
+    }
+    f.aims.clear()
+    if !a.floors.is_empty() { f.lay_out(b, true) ; return }
+    for g in a.gazes {
+        let .Some(joint) = b.model.find_node(g.joint) else { continue }
+        let much = part(g.much)
+        if much <= 0.0 { continue }
+        let next: Option<u64> = if g.tip is .Some(name) { b.model.find_node(name) } else { .None }
+        if g.tip.is_some() && next.is_none() { continue }
+        f.aim(Aim { joint, next, to: .Some(g.to), most: g.most, much })
+    }
+    // parents first: a neck starts from where its chest really is, however much of its way that goes
+    f.lay_out(b, true)
+    f.aims.clear()
+}
+fn part(x: f32) -> f32 { if x > 0.0 { std.f32.min(x, 1.0) } else { 0.0 } }
+
+priv fn Figure.cue(mut f: Figure, b: Body, q: Cue, share: f32) {
+    let .Some(i) = b.model.find_clip(q.clip) else { return }
+    // for ever is the end of a clip that stays there, and nothing for one that repeats
+    let at: f64 = if q.at > 0.0 { if q.at.is_finite() { q.at } else { b.model.clips[i].length } } else { 0.0 }
+    let _ = f.mix.add_as(b.model, i, at, share, !q.once)
+}
+/// The part of each cue, all together 1, and how much of the whole shows now.
+fn Over.seen(o: Over, b: Body) -> (Vec<f32>, f32) {
+    let (parts, all): (Vec<f32>, f32) = ([], 0.0)
+    for q in o.cues {
+        let (coming, going): (f32, f32) = if b.model.find_clip(q.clip) is .Some(i) { q.there(b.model.clips[i].length, o.fade) } else { (0.0, 0.0) }
+        // where nothing else is there any more it needn't wait for its share
+        let w: f32 = std.f32.max(part(q.share), coming * (1.0 - std.f32.min(all, 1.0)) * (if part(q.share) > 0.0 { 1.0f32 } else { 0.0 })) * going
+        parts.push(w)
+        all += w
+    }
+    if all <= 0.0 { return (parts, 0.0) }
+    for k in 0..parts.len() { parts[k] = parts[k] / all }
+    (parts, part(o.shows) * std.f32.min(all, 1.0))
+}
+/// How far a clip that plays once has come, and how much of it hasn't gone yet: nothing before its time and after its end. One that repeats comes by its
+/// share alone.
+priv fn Cue.there(q: Cue, long: f64, fade: f64) -> (f32, f32) {
+    if !q.once { return (0.0, 1.0) }
+    if !(q.at >= 0.0 && q.at < long) { return (0.0, 0.0) }
+    let takes: f64 = std.num.min(sound(fade), long * 0.4)
+    if takes <= 0.0 { return (1.0, 1.0) }
+    (part((q.at / takes).to_f32()), part(((long - q.at) / takes).to_f32()))
+}
+
+/// The first name in it that the file doesn't have, in a sentence for a person, with those that it has.
+pub fn Body.lacks(b: Body, a: Act, file: str) -> Option<Trouble> {
+    let clips: Vec<str> = [q.clip.clone() for q in a.cues]
+    let joints: Vec<str> = []
+    for o in a.over { joints.push(o.from.clone()) ; for q in o.cues { clips.push(q.clip.clone()) } }
+    for g in a.gazes { joints.push(g.joint.clone()) ; if g.tip is .Some(name) { joints.push(name.clone()) } }
+    for r in a.reaches { joints.push(r.root.clone()) ; joints.push(r.tip.clone()) ; if r.on is .Some(n) { joints.push(n.clone()) } }
+    let trouble = b.lacks_names(clips, joints, file)
+    if trouble.is_some() { return trouble }
+    b.lacks_morphs([m.name.clone() for m in a.morphs], file)
+}
+/// The same for names alone: all that a game ever asked for, for example.
+pub fn Body.lacks_names(b: Body, clips: [str], joints: [str], file: str) -> Option<Trouble> {
+    for n in clips { if b.model.find_clip(n).is_none() { return .Some(missing("clip", n, file, b.clips())) } }
+    for n in joints { if b.model.find_node(n).is_none() { return .Some(missing("joint", n, file, b.joints())) } }
+    .None
+}
+/// The same for morph targets: all shapes a game ever asked for.
+pub fn Body.lacks_morphs(b: Body, shapes: [str], file: str) -> Option<Trouble> {
+    if shapes.is_empty() { return .None }
+    let have = b.shapes()
+    for n in shapes { if !have.contains(n) { return .Some(missing("shape", n, file, have)) } }
+    .None
+}
+/// The same for a single joint, one that has to hold something for example.
+pub fn Body.lacks_joint(b: Body, name: str, file: str) -> Option<Trouble> { if b.model.find_node(name).is_some() { .None } else { .Some(missing("joint", name, file, b.joints())) } }
+priv fn missing(what: str, name: str, file: str, have: [str]) -> Trouble {
+    let list = ""
+    for i in 0..std.num.min(have.len(), 60) { if i > 0 { list.push(", ") } ; list.push(have[i]) }
+    if have.len() > 60 { list.push(" and ${have.len() - 60} more") }
+    Trouble { what: "$file has no $what called \"$name\".", fix: if have.is_empty() { "It has no ${what}s at all: export them with it." } else { "It has: $list." } }
+}
+
+// --- how large it is, and what glows ---
+
+/// The box round the whole body at rest, by its real corners, in the units of the file: how tall it is, and how far below its origin its feet are.
+pub fn Body.at_rest(b: Body) -> model.Box3 {
+    let out = model.Box3 {}
+    for p in b.corners_at_rest() { out.add(p) }
+    out
+}
+fn Body.corners_at_rest(b: Body) -> Vec<model.Vec3> {
+    let f = Figure.new(b)
+    let out: Vec<model.Vec3> = []
+    let (palette, corners): (Vec<f32>, Vec<f32>) = ([], [])
+    for i in 0..b.model.nodes.len() {
+        let .Some(which) = b.model.nodes[i].mesh else { continue }
+        let mesh = b.model.meshes[which]
+        if b.model.nodes[i].skin is .Some(s) {
+            palette.clear()
+            let _ = b.model.add_palette(s, f.places, mut palette)
+            mesh.skinned(palette, [m.weight for m in mesh.morphs], mut corners)
+            for v in 0..corners.len() / 6 { out.push(model.Vec3 { x: corners[v * 6], y: corners[v * 6 + 1], z: corners[v * 6 + 2] }) }
+        } else {
+            for v in 0..mesh.verts.len() / model.VERT_FLOATS {
+                let k = v * model.VERT_FLOATS
+                let p = model.Vec3 { x: mesh.verts[k], y: mesh.verts[k + 1], z: mesh.verts[k + 2] }
+                for m in mesh.morphs { if m.weight != 0.0 { p = p.plus(model.Vec3 { x: m.positions[v * 3], y: m.positions[v * 3 + 1], z: m.positions[v * 3 + 2] }.times(m.weight)) } }
+                out.push(f.places[i].point(p))
+            }
+        }
+    }
+    out
+}
+/// The box round the figure in the world as it stands now: never too small, a little too large. For how far shadows have to reach.
+pub fn Figure.around(f: Figure, b: Body) -> model.Box3 {
+    if f.mark != b.mark { return model.Box3 {} }
+    let own = b.model.bounds(f.places)
+    if own.is_empty() { own } else { own.moved(f.stands()) }
+}
+
+/// Something in a body that shines by itself, by its material's emission: on which joint, where in that joint's own axes, how strong, how large its
+/// surface is and how far it goes from its middle, both in the units of the whole body at rest: times the figure's size, they are metres.
+@derive(Copy)
+pub struct Glow { pub joint: Joint, pub at: model.Vec3, pub light: [f32; 3], pub area: f32, pub reach: f32 }
+
+priv const MOST_GLOWS: u64 = 8
+/// What glows in it, the strongest first, eight at most: one for each joint that glowing triangles hang on.
+pub fn Body.glows(b: Body) -> Vec<Glow> {
+    let m = b.model
+    // a joint may have any scale of its own, so sizes are taken where the body stands at rest
+    let rest = Figure.new(b).places
+    // for each node: light and middle (in the joint's axes), both times the area, and the area; and all corners, for the reach
+    let sums: Vec<([f32; 3], model.Vec3, f32)> = Vec.filled(m.nodes.len(), ([0.0, 0.0, 0.0], model.Vec3 {}, 0.0))
+    let spots: Vec<(u64, model.Vec3)> = []
+    for i in 0..m.nodes.len() {
+        let .Some(which) = m.nodes[i].mesh else { continue }
+        let mesh = m.meshes[which]
+        for p in mesh.primitives {
+            let .Some(k) = p.material else { continue }
+            let e = m.materials[k].emissive
+            if !(e[0] + e[1] + e[2] > 0.001) { continue }
+            // with a picture of what glows only little of it does
+            let share: f32 = if m.materials[k].emissive_texture.is_some() { 0.1 } else { 1.0 }
+            for t in 0..p.index_count / 3 {
+                let c: [model.Vec3; 3] = [model.Vec3 {}, model.Vec3 {}, model.Vec3 {}]
+                let first = mesh.indices[p.first_index + t * 3].to_u64()
+                // the joint that holds the first corner most: a lamp hangs on one
+                let (node, back) = if m.nodes[i].skin is .Some(s) {
+                    let best = 0u64
+                    for q in 1..4u64 { if weight(mesh.skin, first, q) > weight(mesh.skin, first, best) { best = q } }
+                    let j = mesh.skin[first * model.SKIN_BYTES + best].to_u64()
+                    (m.skins[s].joints[j], m.skins[s].inverse_bind[j])
+                } else { (i, model.Affine.identity()) }
+                for q in 0..3u64 { let v = mesh.indices[p.first_index + t * 3 + q].to_u64() * model.VERT_FLOATS ; c[q] = back.point(model.Vec3 { x: mesh.verts[v], y: mesh.verts[v + 1], z: mesh.verts[v + 2] }) }
+                let w = [rest[node].point(c[0]), rest[node].point(c[1]), rest[node].point(c[2])]
+                let area: f32 = w[1].minus(w[0]).cross(w[2].minus(w[0])).length() * 0.5
+                if !(area > 0.0 && area < 1.0e20) { continue }
+                let (light, middle, all) = sums[node]
+                for q in 0..3u64 { light[q] += e[q] * area * share }
+                sums[node] = (light, middle.plus(c[0].plus(c[1]).plus(c[2]).times(area / 3.0)), all + area)
+                for p in w { spots.push((node, p)) }
+            }
+        }
+    }
+    let out: Vec<Glow> = []
+    for i in 0..sums.len() {
+        let (light, middle, area) = sums[i]
+        if area <= 0.0 { continue }
+        let at = middle.over(area)
+        let (reach, middle_there) = (0.0f32, rest[i].point(at))
+        for (node, p) in spots { if node == i { reach = std.f32.max(reach, p.minus(middle_there).length()) } }
+        out.push(Glow { joint: Joint { node: i }, at, light: [light[0] / area, light[1] / area, light[2] / area], area, reach })
+    }
+    out.sort_by { (p: Glow, q: Glow) -> std.Ordering => if p.strong() > q.strong() { .Less } else if p.strong() < q.strong() { .Greater } else if p.joint.node < q.joint.node { .Less } else if p.joint.node > q.joint.node { .Greater } else { .Equal } }
+    out.truncate(std.num.min(out.len(), MOST_GLOWS))
+    out
+}
+priv fn Glow.strong(g: Glow) -> f32 { (g.light[0] + g.light[1] + g.light[2]) * g.area }
+priv fn weight(skin: [u8], vertex: u64, k: u64) -> u32 { let at = vertex * model.SKIN_BYTES + 4 + k * 2 ; skin[at].to_u32() | (skin[at + 1].to_u32() << 8) }
+/// Where a glow is in the world now.
+pub fn Figure.glows_at(f: Figure, g: Glow) -> model.Vec3 { f.place(g.joint).point(g.at) }
+
+/// The joints of a pose, for others of the same body that do the same in the same moment: `act` once, `stance`, and `stand_as` for each of the others,
+/// whose place, turn and size are their own.
+pub struct Stance { priv places: Vec<model.Affine>, priv own: model.Box3, priv mark: u64 }
+pub fn Figure.stance(f: Figure, b: Body) -> Stance { Stance { places: f.places.clone(), own: b.model.bounds(f.places), mark: f.mark } }
+/// Nothing when the stance is another body's.
+pub fn Figure.stand_as(mut f: Figure, s: Stance) {
+    if f.mark != s.mark { return }
+    f.places.clear()
+    for p in s.places { f.places.push(p) }
+}
+/// `around`, for a figure that stands as this.
+pub fn Figure.around_as(f: Figure, s: Stance) -> model.Box3 { if s.own.is_empty() || f.mark != s.mark { model.Box3 {} } else { s.own.moved(f.stands()) } }

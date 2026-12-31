@@ -1,0 +1,126 @@
+/// What a look at the world can see, so that the rest isn't drawn: the picture itself and the mirror of a wet floor. In doubt a thing is
+/// seen. Lights and the shadows of lamps never ask here: what shines or stands behind the camera counts for them as before.
+namespace plain
+
+/// Where a thing is, as a box that may stand askew: its middle and the way to three of its sides.
+@derive(Copy)
+struct Block { middle: kit.Vec3, halves: [kit.Vec3; 3] }
+
+/// `room`: the corners of the box round its mesh.
+fn block_of(t: kit.Thing, room: (kit.Vec3, kit.Vec3)) -> Block { blown_block(t, room, 0.0) }
+/// The same where the wind may take a corner so many metres out of it.
+fn blown_block(t: kit.Thing, room: (kit.Vec3, kit.Vec3), blown: f32) -> Block {
+    let (lo, hi) = room
+    // the same size as `thing_bytes` gives to the card, which knows none below 0
+    let size = kit.vec3(t.size.x.abs().max(0.0001), t.size.y.abs().max(0.0001), t.size.z.abs().max(0.0001))
+    let (middle, half) = (lo.plus(hi).times(0.5).stretched(size), hi.minus(lo).times(0.5).stretched(size).plus(kit.vec3(blown, blown, blown)))
+    let turn = t.turn.tidy()
+    Block {
+        middle: t.at.plus(turn.apply(middle))
+        halves: [turn.apply(kit.vec3(half.x, 0.0, 0.0)), turn.apply(kit.vec3(0.0, half.y, 0.0)), turn.apply(kit.vec3(0.0, 0.0, half.z))]
+    }
+}
+/// How far it goes at most along a way. `from`: its middle.
+fn Block.goes(b: Block, from: kit.Vec3, way: kit.Vec3) -> f32 { from.dot(way) + b.halves[0].dot(way).abs() + b.halves[1].dot(way).abs() + b.halves[2].dot(way).abs() }
+
+/// One side of what is seen: a place is within where `way` times it and `off` are not below 0. `way` is one metre long.
+@derive(Copy)
+struct Bound { way: kit.Vec3, off: f32 }
+/// A look: from where, and its sides, which count from there.
+struct Sight { eye: kit.Vec3, bounds: Vec<Bound>, floor: Option<f32> = .None }
+
+/// `m`: the matrix that the card gets for places seen from `eye`. It has no far end, so there are five sides.
+fn sight_of(m: [f32; 16], eye: kit.Vec3) -> Sight {
+    let bounds: Vec<Bound> = []
+    // to the right, to the left, up, down, and nearer than `near`: there depth is larger than w
+    for (row, sign) in [(0u64, 1.0f32), (0, -1.0), (1, 1.0), (1, -1.0), (2, -1.0)] {
+        let way = kit.vec3(m[3] + sign * m[row], m[7] + sign * m[4 + row], m[11] + sign * m[8 + row])
+        let long = way.length()
+        // a side that is none cuts nothing away
+        if long > 0.0 && long.is_finite() { bounds.push(Bound { way: way.times(1.0 / long), off: (m[15] + sign * m[12 + row]) / long }) }
+    }
+    Sight { eye, bounds }
+}
+/// Whether some of it may be seen. Each side cuts away what lies wholly behind it. A number that is none compares as seen.
+fn Sight.sees(s: Sight, b: Block) -> bool {
+    let from = b.middle.minus(s.eye)
+    // the card reckons a little differently in the last digits
+    let slack = 0.001 + 0.0001 * (from.length() + b.halves[0].length() + b.halves[1].length() + b.halves[2].length())
+    if !slack.is_finite() { return true }
+    if s.floor is .Some(y) {
+        // The shader cuts 4 mm above the floor. Its width says nothing about the height of its top.
+        let half = b.halves[0].y.abs() + b.halves[1].y.abs() + b.halves[2].y.abs()
+        let margin = 0.001 + 0.0001 * (from.y.abs() + half)
+        if from.y + half < y + 0.004 - margin { return false }
+    }
+    for side in s.bounds { if b.goes(from, side.way) + side.off < -slack { return false } }
+    true
+}
+
+/// Each pass looks from a different place. Lamps keep their own test.
+enum View { Camera(Sight), Map(sun.Cascade, kit.Vec3), Lamp }
+fn View.sees(v: View, b: Block) -> bool {
+    match v {
+        .Camera(s) => s.sees(b)
+        .Map(k, eye) => may_shade(k, b, eye)
+        .Lamp => true
+    }
+}
+fn seen_among(v: View, blocks: [Block]) -> Vec<bool> { [v.sees(b) for b in blocks] }
+
+/// Whether some of it may throw a shadow into one of the sun's maps. What stands towards the sun always may, however far: also behind the
+/// camera. `eye`: the camera, from which the map counts.
+fn may_shade(k: sun.Cascade, b: Block, eye: kit.Vec3) -> bool {
+    let from = b.middle.minus(eye)
+    // the ball round it, which stands in a cube of that half size
+    let round = (b.halves[0].dot(b.halves[0]) + b.halves[1].dot(b.halves[1]) + b.halves[2].dot(b.halves[2])).sqrt()
+    let wide = round + 0.001 + 0.0001 * (from.length() + round)
+    // `covers` takes a number that is none for a place outside
+    !wide.is_finite() || k.covers(r3(from), wide)
+}
+/// Those of the draws that throw a shadow: they stand first in each.
+fn casting_of(draws: [Draw]) -> Vec<Draw> { [Draw { count: d.casting, ..d } for d in draws if d.casting > 0] }
+
+/// The same draws with only what is seen, in the same order: glass is mixed in it, and of two faces at the same depth the later one wins.
+/// Those that stand side by side in `all` are drawn from there. Others are written once more, one after the other, to `more`, which comes
+/// to lie behind the `many` things of `all`. So a mesh is one draw at most, whatever is seen of it.
+fn only_seen(draws: [Draw], seen: [bool], all: [u8], many: u32, mut more: std.bytes.Bytes) -> Vec<Draw> {
+    let out: Vec<Draw> = []
+    let size = THING_BYTES.to_u64()
+    for d in draws {
+        let (count, first, last) = (0u32, 0u32, 0u32)
+        for n in d.first..d.first + d.count {
+            if !seen[n.to_u64()] { continue }
+            if count == 0 { first = n }
+            last = n
+            count += 1
+        }
+        if count == 0 { continue }
+        if last - first + 1 != count {
+            let from = many + (more.len() / size).to_u32()
+            for n in first..last + 1 { if seen[n.to_u64()] { more.push_bytes(all[n.to_u64() * size..(n.to_u64() + 1) * size]) } }
+            first = from
+        }
+        // which of them throw a shadow only the full list knows
+        out.push(Draw { count, casting: 0, first, ..d })
+    }
+    out
+}
+
+/// How many things a picture had, and how many of them the camera may see. Only for looking: nothing of the game reads it.
+@derive(Copy, Eq, Show)
+struct ThingCount { total: u64 = 0, seen: u64 = 0 }
+/// `whose`: which thing each block is a part of. The parts of one stand under several meshes.
+fn count_things(seen: [bool], whose: [u64], things: u64) -> ThingCount {
+    let (there, shown): (Vec<bool>, Vec<bool>) = (Vec.filled(things, false), Vec.filled(things, false))
+    for k in 0..whose.len() {
+        there[whose[k]] = true
+        if seen[k] { shown[whose[k]] = true }
+    }
+    let out = ThingCount {}
+    for i in 0..things {
+        if there[i] { out.total += 1 }
+        if shown[i] { out.seen += 1 }
+    }
+    out
+}

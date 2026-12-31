@@ -1,0 +1,38 @@
+[
+ {
+  "src": "../../../../outputs/Hookhorn-Breastplate.mp4",
+  "start": 486,
+  "end": 1098,
+  "out": "chapter0.mp4"
+ },
+ {
+  "src": "../../../../outputs/Hookhorn-Breastplate.mp4",
+  "start": 1938,
+  "end": 2616,
+  "out": "chapter1.mp4"
+ },
+ {
+  "src": "../../../../outputs/Hookhorn-Breastplate.mp4",
+  "start": 3558,
+  "end": 3800,
+  "out": "chapter2.mp4"
+ },
+ {
+  "src": "../../../../outputs/Hookhorn-Breastplate.mp4",
+  "start": 4332,
+  "end": 5908,
+  "out": "chapter3.mp4"
+ },
+ {
+  "src": "../../../../outputs/Hookhorn-Breastplate.mp4",
+  "start": 5908,
+  "end": 7820,
+  "out": "chapter4.mp4"
+ },
+ {
+  "src": "../../../../outputs/Hookhorn-Breastplate.mp4",
+  "start": 7820,
+  "end": 10278,
+  "out": "chapter5.mp4"
+ }
+]

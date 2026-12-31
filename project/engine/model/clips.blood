@@ -1,0 +1,399 @@
+/// Animation clips. Like Godot's importer this doesn't keep a file's own curves: it
+/// resamples every channel at a fixed rate and plays that back with straight blends. The details
+/// that show are copied from Godot 4.7.2 (modules/gltf/gltf_document.cpp, _import_animation and
+/// _interpolate_track, and scene/resources/animation.cpp, optimize):
+/// - a curved (CUBICSPLINE) turn ignores its tangents and blends straight between keys;
+/// - the last sample sits at the end of the clip, so the last step is usually shorter;
+/// - key times are kept as 32-bit floats.
+namespace model
+
+@derive(Copy, Eq)
+priv enum Curve { Step, Linear, Cubic }
+
+/// One sampler of the file.
+priv struct Keys { times: Vec<f32>, values: Vec<f32>, curve: Curve }
+
+/// Everything one node does in a clip, in the order the file first names the node.
+priv struct NodeTracks { node: u64, move_by: Option<u64>, turn: Option<u64>, scale: Option<u64>, morphs: Option<u64> }
+
+priv fn read_clip(src: Source, j: std.json.DocNode, m: Model, place: Vec<u64>, options: LoadOptions, mut used: Used) -> Clip fails { LoadError } {
+    let name = text_or_empty(j, "name")?
+    let .Some(channels) = j.get("channels") else { fail invalid("an animation without channels") }
+    let .Some(samplers) = j.get("samplers") else { fail invalid("an animation without samplers") }
+    if !channels.is_array() || !samplers.is_array() { fail invalid("an animation without channels") }
+
+    let groups: Vec<NodeTracks> = []
+    let group_of: Vec<u64> = Vec.filled(m.nodes.len(), std.u64.MAX)
+    for i in 0..channels.len() {
+        let c = item(channels, i, "channel")?
+        let sampler = need_index(c, "sampler", samplers.len())?
+        let .Some(target) = c.get("target") else { fail invalid("a channel without a target") }
+        // one that moves something else than a node, by an extension
+        if src.loose && target.get("node").is_none() { continue }
+        let node = place[need_index(target, "node", place.len())?]
+        if group_of[node] == std.u64.MAX {
+            group_of[node] = groups.len()
+            groups.push(NodeTracks { node, move_by: .None, turn: .None, scale: .None, morphs: .None })
+        }
+        let g = group_of[node]
+        let path = text_or_empty(target, "path")?
+        let twice = if path == "translation" { std.mem.replace(mut groups[g].move_by, .Some(sampler)) }
+            else if path == "rotation" { std.mem.replace(mut groups[g].turn, .Some(sampler)) }
+            else if path == "scale" { std.mem.replace(mut groups[g].scale, .Some(sampler)) }
+            else if path == "weights" { std.mem.replace(mut groups[g].morphs, .Some(sampler)) }
+            else { fail unsupported("animating $path") }
+        if twice.is_some() { fail invalid("two channels for the $path of one node") }
+    }
+
+    let loops = options.loops.contains(name)
+    let out = Clip { name, length: 0.0, loops, times: [], values: [], tracks: [], bounds: Box3 {} }
+    let end: f64 = 0.0
+    for g in groups {
+        let node = m.nodes[g.node]
+        let moves = read_keys(src, samplers, g.move_by, 3, false)?
+        let turns = read_keys(src, samplers, g.turn, 4, false)?
+        let scales = read_keys(src, samplers, g.scale, 3, false)?
+        end = std.num.max(std.num.max(end, last_time(moves)), std.num.max(last_time(turns), last_time(scales)))
+        let weights: Option<Keys> = .None
+        if g.morphs.is_some() {
+            let count = if node.mesh is .Some(mi) { m.meshes[mi].morphs.len() } else { 0 }
+            // in a file from anywhere it may be something that isn't shown
+            if count == 0 && !src.loose { fail invalid("morph weights for a node without morph targets") }
+            if count > 0 { weights = read_keys(src, samplers, g.morphs, count, true)? }
+            end = std.num.max(end, last_time(weights))
+        }
+        if end > MAX_CLIP_SECONDS { fail .TooBig { what: "seconds in a clip", got: end.to_u64(), limit: MAX_CLIP_SECONDS.to_u64() } }
+
+        // Godot ignores the transform of a skinned mesh's own node, and so do we
+        if node.skin.is_none() {
+            let grid = bake_times(end, options.bake_fps)
+            take(mut used.clip_floats, grid.len() * 11, MAX_FLOATS, "numbers in clips")?
+            keep(mut used, grid.len() * 44 + 3 * TRACK_BYTES)?
+            if moves is .Some(k) && may_move(options, node.name) {
+                out.add_track(g.node, .Move, k, bake3(k, grid), grid, options.thin_keys)
+            }
+            if turns is .Some(k) {
+                out.add_track(g.node, .Turn, k, bake4(k, grid), grid, options.thin_keys)
+            }
+            if scales is .Some(k) {
+                out.add_track(g.node, .Scale, k, bake3(k, grid), grid, options.thin_keys)
+            }
+        }
+        if weights is .Some(k) {
+            // these are kept as they are, key for key
+            if k.curve == .Cubic { fail unsupported("curved morph weights") }
+            near_weights(k.values)?
+            let count = k.values.len() / k.times.len()
+            take(mut used.clip_floats, k.values.len() * 2, MAX_FLOATS, "numbers in clips")?
+            keep(mut used, k.values.len() * 8 + count * TRACK_BYTES)?
+            for i in 0..count {
+                out.tracks.push(Track { node: g.node, path: .Morph(i), step: k.curve == .Step, first_key: out.times.len(), keys: k.times.len(), first_value: out.values.len() })
+                for t in 0..k.times.len() {
+                    out.times.push(k.times[t])
+                    out.values.push(k.values[t * count + i])
+                }
+            }
+        }
+    }
+    out.length = end
+    out
+}
+
+/// Drops each node's movement, turn or scale if it stays at rest in every clip. One that any clip
+/// uses stays in all of them (resource_importer_scene.cpp, _post_fix_animations).
+priv fn drop_still(nodes: Vec<Node>, mut clips: Vec<Clip>) {
+    let moving: Vec<bool> = Vec.filled(nodes.len() * 3, false)
+    for c in clips { for t in c.tracks { if slot(t) is .Some(i) { if !moving[i] && !c.rests(t, nodes[t.node].rest) { moving[i] = true } } } }
+    for c in mut clips {
+        let tracks: Vec<Track> = []
+        let values: Vec<f32> = []
+        for t in c.tracks {
+            if slot(t) is .Some(i) { if !moving[i] { continue } }
+            let width: u64 = match t.path { .Move | .Scale => 3, .Turn => 4, .Morph(_) => 1 }
+            let moved = t
+            moved.first_value = values.len()
+            tracks.push(moved)
+            for v in c.values[t.first_value..t.first_value + t.keys * width] { values.push(v) }
+        }
+        c.tracks = tracks
+        c.values = values
+    }
+}
+
+priv fn Clip.rests(c: Clip, t: Track, rest: Trs) -> bool {
+    for k in 0..t.keys {
+        let same = match t.path {
+            .Move => vec_at(c.values, t.first_value + k * 3).near(rest.move_by),
+            .Turn => quat_at(c.values, t.first_value + k * 4).near(rest.turn),
+            .Scale => vec_at(c.values, t.first_value + k * 3).near(rest.scale),
+            .Morph(_) => false,
+        }
+        if !same { return false }
+    }
+    true
+}
+
+/// A movement, turn or scale that one clip has goes into every other clip too, as a single key at
+/// the rest pose. Godot's importer does this (_optimize_track_usage), and it shows when clips fade
+/// into each other: without it a leg folded by one clip would stay folded in the next. The same goes
+/// for morph weights.
+priv fn share_tracks(mut m: Model, mut kept: Used) fails { LoadError } {
+    let morphs_at = m.nodes.len() * 3
+    let used: Vec<bool> = Vec.filled(morphs_at + m.morph_count, false)
+    for c in m.clips { for t in c.tracks { used[m.channel(t)] = true } }
+    for n in 0..m.clips.len() {
+        let has: Vec<bool> = Vec.filled(used.len(), false)
+        for t in m.clips[n].tracks { has[m.channel(t)] = true }
+        for i in 0..morphs_at {
+            if !used[i] || has[i] { continue }
+            let rest = m.nodes[i / 3].rest
+            let q = rest.turn
+            keep(mut kept, TRACK_BYTES + 20)?
+            if i % 3 == 0 { m.clips[n].hold(i / 3, .Move, [rest.move_by.x, rest.move_by.y, rest.move_by.z]) }
+            else if i % 3 == 1 { m.clips[n].hold(i / 3, .Turn, [q.x, q.y, q.z, q.w]) }
+            else { m.clips[n].hold(i / 3, .Scale, [rest.scale.x, rest.scale.y, rest.scale.z]) }
+        }
+        for node in 0..m.nodes.len() {
+            let .Some(mesh) = m.nodes[node].mesh else { continue }
+            for k in 0..m.meshes[mesh].morphs.len() {
+                let i = morphs_at + m.nodes[node].first_morph + k
+                if !used[i] || has[i] { continue }
+                keep(mut kept, TRACK_BYTES + 8)?
+                m.clips[n].hold(node, .Morph(k), [m.meshes[mesh].morphs[k].weight])
+            }
+        }
+    }
+}
+/// Memory for one `Track`.
+priv const TRACK_BYTES: u64 = 64
+
+/// Adds a track with a single key.
+priv fn Clip.hold(mut c: Clip, node: u64, path: Path, value: [f32]) {
+    c.tracks.push(Track { node, path, step: false, first_key: c.times.len(), keys: 1, first_value: c.values.len() })
+    c.times.push(0.0)
+    for v in value { c.values.push(v) }
+}
+
+/// A number for what a track moves: three for each node, then the morph weights.
+priv fn Model.channel(m: Model, t: Track) -> u64 {
+    match t.path { .Move => t.node * 3, .Turn => t.node * 3 + 1, .Scale => t.node * 3 + 2, .Morph(i) => m.nodes.len() * 3 + m.nodes[t.node].first_morph + i }
+}
+
+priv fn slot(t: Track) -> Option<u64> {
+    match t.path { .Move => .Some(t.node * 3), .Turn => .Some(t.node * 3 + 1), .Scale => .Some(t.node * 3 + 2), .Morph(_) => .None }
+}
+
+priv fn may_move(options: LoadOptions, name: str) -> bool { options.moves_only.is_empty() || options.moves_only.contains(name) }
+
+priv fn last_time(k: Option<Keys>) -> f64 { if k is .Some(v) { v.times[v.times.len() - 1].to_f64() } else { 0.0 } }
+
+/// `width` floats a value, or `width` weights of one float each for morphs; a cubic key has three values: in-tangent, value, out-tangent.
+priv fn read_keys(src: Source, samplers: std.json.DocNode, index: Option<u64>, width: u64, morphs: bool) -> Option<Keys> fails { LoadError } {
+    let .Some(i) = index else { return .None }
+    let s = item(samplers, i, "sampler")?
+    let mode = text_or_empty(s, "interpolation")?
+    let curve: Curve = if mode == "" || mode == "LINEAR" { .Linear } else if mode == "STEP" { .Step } else if mode == "CUBICSPLINE" { .Cubic }
+        else { fail unsupported("interpolation $mode") }
+    let times = read_floats(src, need_count(s, "input")?, 1, 0, "key times")?
+    if times[0] < 0.0 { fail invalid("a key before the start of its clip") }
+    for k in 1..times.len() { if times[k] <= times[k - 1] { fail invalid("key times that do not go up") } }
+    let output = accessor(src, need_count(s, "output")?)?
+    let values: Vec<f32> = Vec.with_capacity(output.count * output.width)
+    push_floats(src.bin, output, src.loose, "key values", mut values)?
+    let per_key = if curve == .Cubic { 3 } else { 1 }
+    let each: u64 = if morphs { 1 } else { width }
+    if output.width != each { fail invalid("key values with ${output.width} numbers, not ${each}") }
+    if values.len() != times.len() * width * per_key { fail invalid("${values.len()} key values for ${times.len()} keys") }
+    let k = Keys { times, values, curve }
+    if width == 4 && !morphs {
+        for n in 0..k.times.len() {
+            let at = k.value_at(n, 4)
+            let q = unit(quat_at(k.values, at))?
+            put_quat(mut k.values, at, q)
+        }
+    }
+    .Some(k)
+}
+
+/// Where key `n`'s value starts.
+@inline
+priv fn Keys.value_at(k: Keys, n: u64, width: u64) -> u64 { if k.curve == .Cubic { (n * 3 + 1) * width } else { n * width } }
+
+@inline
+priv fn vec_at(v: [f32], at: u64) -> Vec3 { Vec3 { x: v[at], y: v[at + 1], z: v[at + 2] } }
+@inline
+priv fn quat_at(v: [f32], at: u64) -> Quat { Quat { x: v[at], y: v[at + 1], z: v[at + 2], w: v[at + 3] } }
+priv fn put_quat(mut v: Vec<f32>, at: u64, q: Quat) {
+    v[at] = q.x
+    v[at + 1] = q.y
+    v[at + 2] = q.z
+    v[at + 3] = q.w
+}
+
+/// The sample times: every 1/fps from 0, then the end itself.
+priv fn bake_times(end: f64, fps: f64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let step: f64 = 1.0 / fps
+    let t: f64 = 0.0
+    while t < end {
+        out.push(t)
+        t += step
+    }
+    // a last step too short to tell apart replaces the sample before it
+    if out.len() > 0 && near_time(out[out.len() - 1], end) { out.truncate(out.len() - 1) }
+    out.push(end)
+    out
+}
+
+/// The key at or before `t` and how far `t` is towards the next, or the end key on its own.
+priv struct Spot { key: u64, next: u64, part: f32, gap: f32 }
+
+/// `hint` is the answer for an earlier time; it only moves forward.
+priv fn Keys.find(k: Keys, t: f32, mut hint: u64) -> Spot {
+    let n = k.times.len()
+    if t < k.times[0] { return Spot { key: 0, next: 0, part: 0.0, gap: 0.0 } }
+    while hint + 1 < n && k.times[hint + 1] <= t { hint += 1 }
+    if hint + 1 >= n { return Spot { key: n - 1, next: n - 1, part: 0.0, gap: 0.0 } }
+    let from: f64 = k.times[hint].to_f64()
+    let gap: f64 = k.times[hint + 1].to_f64() - from
+    let part = if k.curve == .Cubic { ((t.to_f64() - from) / gap.to_f32().to_f64()).to_f32() } else { ((t.to_f64() - from) / gap).to_f32() }
+    Spot { key: hint, next: hint + 1, part, gap: gap.to_f32() }
+}
+
+priv fn bake3(k: Keys, grid: Vec<f64>) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(grid.len() * 3)
+    let hint = 0u64
+    for t in grid {
+        let s = k.find(t.to_f32(), mut hint)
+        let a = vec_at(k.values, k.value_at(s.key, 3))
+        let b = vec_at(k.values, k.value_at(s.next, 3))
+        let v = if s.key == s.next || k.curve == .Step { a }
+            else if k.curve == .Linear { a.lerp(b, s.part) }
+            else { hermite(a, vec_at(k.values, k.value_at(s.key, 3) + 3).times(s.gap), b, vec_at(k.values, k.value_at(s.next, 3) - 3).times(s.gap), s.part) }
+        out.push(v.x)
+        out.push(v.y)
+        out.push(v.z)
+    }
+    out
+}
+
+/// The curve of the glTF specification.
+priv fn hermite(a: Vec3, a_out: Vec3, b: Vec3, b_in: Vec3, t: f32) -> Vec3 {
+    let t2: f32 = t * t
+    let t3: f32 = t2 * t
+    let (w, w2, w3): (f64, f64, f64) = (t.to_f64(), t2.to_f64(), t3.to_f64())
+    let h00 = (2.0 * w3 - 3.0 * w2 + 1.0).to_f32()
+    let h10 = (w3 - 2.0 * w2 + w).to_f32()
+    let h01 = (-2.0 * w3 + 3.0 * w2).to_f32()
+    let h11 = t3 - t2
+    a.times(h00).plus(a_out.times(h10)).plus(b.times(h01)).plus(b_in.times(h11))
+}
+
+priv fn bake4(k: Keys, grid: Vec<f64>) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(grid.len() * 4)
+    let hint = 0u64
+    for t in grid {
+        let s = k.find(t.to_f32(), mut hint)
+        let a = quat_at(k.values, k.value_at(s.key, 4))
+        let q = if s.key == s.next || k.curve == .Step { a } else { a.slerp(quat_at(k.values, k.value_at(s.next, 4)), s.part).normalized() }
+        out.push(q.x)
+        out.push(q.y)
+        out.push(q.z)
+        out.push(q.w)
+    }
+    out
+}
+
+priv fn Clip.add_track(mut c: Clip, node: u64, path: Path, k: Keys, move values: Vec<f32>, grid: Vec<f64>, thin: bool) {
+    let width = values.len() / grid.len()
+    let step = k.curve == .Step
+    let track = Track { node, path, step, first_key: c.times.len(), keys: grid.len(), first_value: c.values.len() }
+    if thin {
+        let keep = if width == 4 { thin4(values, grid, step) } else { thin3(values, grid, step) }
+        track.keys = keep.len()
+        for i in keep {
+            c.times.push(grid[i].to_f32())
+            for n in 0..width { c.values.push(values[i * width + n]) }
+        }
+    } else {
+        // most tracks of a clip share one set of times
+        let shared = false
+        if c.tracks.len() > 0 {
+            let last = c.tracks[c.tracks.len() - 1]
+            if last.keys == grid.len() && last.path is .Move | .Turn | .Scale && c.times[last.first_key + last.keys - 1] == grid[grid.len() - 1].to_f32() {
+                track.first_key = last.first_key
+                shared = true
+            }
+        }
+        if !shared { for t in grid { c.times.push(t.to_f32()) } }
+        c.values.append_move(move values)
+    }
+    c.tracks.push(track)
+}
+
+// --- thinning, Animation::optimize(0.01, 0.01, 3) ---
+
+priv const ALLOWED: f32 = std.f32.from_bits(0x3c23d70a)     // 0.01, both speed and angle
+priv const PRECISION: f32 = std.f32.from_bits(0x3a83126f)   // 0.001
+
+/// The keys that stay. The first and the last always do, unless nothing moves.
+priv fn thin3(v: Vec<f32>, t: Vec<f64>, step: bool) -> Vec<u64> {
+    let keep: Vec<u64> = [0]
+    for i in 1..t.len() {
+        let last = keep[keep.len() - 1]
+        if i + 1 == t.len() || !drop3(vec_at(v, last * 3), vec_at(v, i * 3), vec_at(v, i * 3 + 3), t[last], t[i], t[i + 1], step) { keep.push(i) }
+    }
+    if keep.len() == 2 && vec_at(v, 0).minus(vec_at(v, keep[1] * 3)).length() < PRECISION { keep.truncate(1) }
+    keep
+}
+
+priv fn thin4(v: Vec<f32>, t: Vec<f64>, step: bool) -> Vec<u64> {
+    let keep: Vec<u64> = [0]
+    for i in 1..t.len() {
+        let last = keep[keep.len() - 1]
+        if i + 1 == t.len() || !drop4(quat_at(v, last * 4), quat_at(v, i * 4), quat_at(v, i * 4 + 4), t[last], t[i], t[i + 1], step) { keep.push(i) }
+    }
+    if keep.len() == 2 && apart(quat_at(v, 0), quat_at(v, keep[1] * 4)) < PRECISION { keep.truncate(1) }
+    keep
+}
+
+priv fn drop3(a: Vec3, b: Vec3, c: Vec3, ta: f64, tb: f64, tc: f64, step: bool) -> bool {
+    if near_time(ta, tb) || near_time(tb, tc) { return true }
+    if a.minus(b).length() < PRECISION && b.minus(c).length() < PRECISION { return true }
+    if step { return false }
+    let v0 = over(b.minus(a), (tb - ta).to_f32())
+    let v1 = over(c.minus(b), (tc - tb).to_f32())
+    let (s0, s1): (f64, f64) = (v0.length().to_f64(), v1.length().to_f64())
+    let precision: f64 = PRECISION.to_f64()
+    if (s0 - s1).abs() < precision { return true }
+    if s0 < precision || s1 < precision { return false }
+    v0.normalized().dot(v1.normalized()).to_f64() >= 1.0 - ALLOWED.to_f64() * 2.0 && even(s0, s1)
+}
+
+priv fn drop4(a: Quat, b: Quat, c: Quat, ta: f64, tb: f64, tc: f64, step: bool) -> bool {
+    if near_time(ta, tb) || near_time(tb, tc) { return true }
+    if apart(a, b) < PRECISION && apart(b, c) < PRECISION { return true }
+    if step { return false }
+    let q0 = a.times(b).times(a.inverse())
+    let q1 = b.times(c).times(b.inverse())
+    if axis(q0).dot(axis(q1)).to_f64() < 1.0 - ALLOWED.to_f64() * 2.0 { return false }
+    let (a0, a1): (f64, f64) = (acos(a.dot(b)).to_f64(), acos(b.dot(c)).to_f64())
+    if a0 + a1 >= 1.5707963267948966 { return false }
+    let (s0, s1): (f64, f64) = (a0 / (tb - ta), a1 / (tc - tb))
+    let precision: f64 = PRECISION.to_f64()
+    if (s0 - s1).abs() < precision { return true }
+    if s0 < precision || s1 < precision { return false }
+    even(s0, s1)
+}
+
+priv fn even(a: f64, b: f64) -> bool { (if a < b { a / b } else { b / a }) >= 1.0 - ALLOWED.to_f64() }
+priv fn over(a: Vec3, s: f32) -> Vec3 { Vec3 { x: a.x / s, y: a.y / s, z: a.z / s } }
+priv fn apart(a: Quat, b: Quat) -> f32 {
+    let d = Quat { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z, w: a.w - b.w }
+    d.dot(d).sqrt()
+}
+priv fn axis(q: Quat) -> Vec3 {
+    let v = Vec3 { x: q.x, y: q.y, z: q.z }
+    if q.w.abs().to_f64() > 0.99999 { return v }
+    v.times(1.0 / (1.0 - q.w * q.w).sqrt())
+}

@@ -1,0 +1,14 @@
+/// Chance that comes out the same every time.
+///
+///     let r = kit.dice(seed, "stones")        // a name for each use: a new one doesn't change the others
+///     let x = r.range_f32(-10.0, 10.0)
+///
+/// It is Blood's own `std.rand.Rng`: `below(n)`, `unit_f32()`, `range_f32(lo, hi)`, `range_i32(lo, hi)`, `shuffle(xs)`.
+namespace kit
+
+@overflow(wrap)
+pub fn dice(seed: u64, name: str) -> std.rand.Rng {
+    let h: u64 = 0xcbf29ce484222325
+    for i in 0..name.len() { h = (h ^ name.byte(i).to_u64()) * 0x100000001b3 }
+    std.rand.seeded(std.rand.splitmix_mix(seed ^ h))
+}

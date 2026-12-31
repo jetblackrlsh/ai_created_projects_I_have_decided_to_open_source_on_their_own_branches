@@ -1,0 +1,164 @@
+[
+  {
+    "src": "../../../../outputs/Hookhorn-Breastplate.mp4",
+    "start": 486,
+    "end": 1098,
+    "out": "chapter0.mp4",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "25.500000",
+          "nb_frames": "612"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "25.500000",
+          "nb_frames": "1197"
+        }
+      ],
+      "format": {
+        "duration": "25.500000"
+      }
+    }
+  },
+  {
+    "src": "../../../../outputs/Hookhorn-Breastplate.mp4",
+    "start": 1938,
+    "end": 2616,
+    "out": "chapter1.mp4",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "28.250000",
+          "nb_frames": "678"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "28.250000",
+          "nb_frames": "1326"
+        }
+      ],
+      "format": {
+        "duration": "28.250000"
+      }
+    }
+  },
+  {
+    "src": "../../../../outputs/Hookhorn-Breastplate.mp4",
+    "start": 3558,
+    "end": 3800,
+    "out": "chapter2.mp4",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "10.083333",
+          "nb_frames": "242"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "10.083000",
+          "nb_frames": "474"
+        }
+      ],
+      "format": {
+        "duration": "10.083333"
+      }
+    }
+  },
+  {
+    "src": "../../../../outputs/Hookhorn-Breastplate.mp4",
+    "start": 4332,
+    "end": 5908,
+    "out": "chapter3.mp4",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "65.666667",
+          "nb_frames": "1576"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "65.666000",
+          "nb_frames": "3080"
+        }
+      ],
+      "format": {
+        "duration": "65.666667"
+      }
+    }
+  },
+  {
+    "src": "../../../../outputs/Hookhorn-Breastplate.mp4",
+    "start": 5908,
+    "end": 7820,
+    "out": "chapter4.mp4",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "79.666667",
+          "nb_frames": "1912"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "79.666000",
+          "nb_frames": "3736"
+        }
+      ],
+      "format": {
+        "duration": "79.666667"
+      }
+    }
+  },
+  {
+    "src": "../../../../outputs/Hookhorn-Breastplate.mp4",
+    "start": 7820,
+    "end": 10278,
+    "out": "chapter5.mp4",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "102.416667",
+          "nb_frames": "2458"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "102.416000",
+          "nb_frames": "4802"
+        }
+      ],
+      "format": {
+        "duration": "102.416667"
+      }
+    }
+  }
+]

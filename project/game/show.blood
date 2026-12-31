@@ -1,0 +1,200 @@
+namespace game
+fn rz(a:f32)->kit.Turn {kit.turn_about(kit.vec3(0.0,0.0,1.0),a)}
+fn yaw(a:f32)->kit.Turn {kit.turn_about(kit.UP,a)}
+fn obj(mut p:kit.Picture,k:u32,at:kit.Vec3,r:kit.Turn,s:f32) {
+    p.add(kit.Thing {shape:.Model(k),at,turn:r,size:kit.vec3(s,s,s)})
+}
+fn link(mut p:kit.Picture,a:kit.Vec3,b:kit.Vec3,r:f32,c:u32) {
+    let v=b.minus(a)
+    let u=v.unit()
+    let t=if u.y< -0.999 {rz(3.14159)} else {kit.Turn {x:u.z,z:-u.x,w:1.0+u.y}.tidy()}
+    p.solid(kit.capsule(a.mix(b,0.5),r,v.length()+r*2.0).turned(t),kit.rgb(c))
+}
+fn tile(mut p:kit.Picture,x:f32,y:f32,z:f32,w:f32,h:f32,l:f32,c:u32) {
+    p.solid(kit.block(kit.vec3(x,y,z),kit.vec3(w,h,l)),kit.rgb(c))
+}
+fn v(x:f32,y:f32,z:f32)->kit.Vec3 {kit.vec3(x,y,z)}
+fn ray(mut p:kit.Picture,a:kit.Vec3,b:kit.Vec3,w:f32,c:u32) {
+ p.sprite(kit.Sprite {look:.Spark,at:a,tail:b,size:w,color:kit.rgb(c),bright:2.8})
+}
+fn orb(mut p:kit.Picture,a:kit.Vec3,w:f32,c:u32) {
+ p.add(kit.Thing {shape:.Ball,at:a,size:v(w,w,w),color:kit.rgb(c),glow:1.3})
+ p.sprite(kit.Sprite {at:a,tail:a,size:w*3.0,color:kit.rgb(c),bright:1.4,fade:0.55})
+}
+fn person(mut p:kit.Picture,k:u32,origin:kit.Vec3,t:f32,run:f32,cut:f32,lift:f32,armed:bool) {
+ let hero=k==0
+ let d=if hero {1.0f32} else {-1.0f32}
+ let f=(t*13.0).sin()*run
+ let tilt=rz(-d*(run*0.19+cut*0.22))
+ let facing=yaw(-d*(2.1+0.17*f)).then(tilt)
+ let root=origin.plus(v(-d*run*0.19,lift+0.082*f*f+0.04,0.0))
+ obj(mut p,k,root,facing,1.0)
+ let shirt=if hero {0x293957u32} else {0x454056u32}
+ let hand=root.plus(v(d*(0.87+0.43*cut),if hero {1.24+(1.0-cut)*0.15} else {1.88-cut*0.92},0.42))
+ let turn=yaw(-d*1.57).then(rz(d*(if hero {0.68-1.48*cut} else {0.15-1.61*cut})))
+ for l in [-1.0f32,1.0] {
+  let hip=root.plus(v(0.0,1.06,l*0.22))
+  let foot=origin.plus(v(l*(0.32+0.59*f)-0.21*d*lift,0.14+lift+0.38*((t*13.0).cos()*l).max(0.0)*run,l*0.26))
+  let knee=hip.mix(foot,0.5).plus(v(d*(0.21+0.19*lift),0.08,0.0))
+  let r=if hero {0.146f32} else {0.225f32}
+  link(mut p,hip,knee,r*1.24,shirt)
+  link(mut p,knee,foot,r,0x1A192C)
+  link(mut p,foot,foot.plus(v(d*0.23,0.0,0.0)),r,0x191729)
+  let shoulder=root.plus(v(d*0.27,if hero {1.61} else {1.94},l*0.42))
+  let fist=if l>0.0 {hand} else if hero {root.plus(v(-0.6+0.22*f,1.04,-0.47))} else {hand.plus(turn.apply(v(0.0,0.45,0.0)))}
+  let elbow=shoulder.mix(fist,0.52).plus(v(-0.31*d,-0.32,l*0.22))
+  link(mut p,shoulder,elbow,r,shirt)
+  link(mut p,elbow,fist,r*0.84,if hero {0x151428} else {0x778D5B})
+  p.solid(kit.ball(fist,r*1.12),kit.rgb(0x252237))
+ }
+ if hero {
+  let a=root.plus(v(0.25,1.82,0.0))
+  let b=a.plus(v(-0.84,0.13*(9.0*t).sin(),0.0))
+  link(mut p,a,b,0.103,0xC8112C)
+  link(mut p,b,b.plus(v(-0.85,0.21*(9.0*t-2.0).sin(),0.16)),0.076,0xEE253A)
+  if armed {
+   let face=hand.plus(turn.apply(v(0.0,0.55,0.0)))
+   obj(mut p,1,face,turn,0.94)
+   let tip=face.plus(turn.apply(v(0.0,0.66,-1.42)))
+   p.lamp(face,kit.rgb(0xFF8A33),2.8,2.0)
+   if cut>0.06 {
+    for j in 0..12 {
+     let a=j.to_f32()*0.101
+     let b=tip.plus(v(-0.87*a-0.56*a*a,1.27*a,0.0))
+     ray(mut p,b,b.plus(v(-0.23,0.154,0.0)),0.23-0.16*a,if j<6 {0xFFF27B} else {0xFF5118})
+    }
+   }
+  }
+ } else {obj(mut p,5,hand,turn,1.17)}
+}
+fn world(g:Play,mut p:kit.Picture,t:f32,title:bool) {
+ let fire=g.stage==4
+ let hall=g.stage>=2
+ p.sky=kit.rgb(if fire {0x591228} else {0x0E1233})
+ p.horizon=kit.rgb(if fire {0xFF5726} else {0x443364})
+ p.sun=v(-0.52,0.78,0.46)
+ p.sun_color=kit.rgb(if g.hit>12 {0xFF3344} else if fire {0xFF997A} else {0xBCD6FF})
+ p.exposure=if g.freeze>=4 {2.26} else {1.29}
+ orb(mut p,v(if title {4.0} else {-10.1},if title {5.1} else {1.65},-19.0),6.4,if fire {0xFF3C15} else {0xD2F8FF})
+ for j in 0..8 {
+  let a=j.to_f32()
+  obj(mut p,6,v(a*6.7-23.0,-5.7+1.68*(a*4.3).cos(),-13.0),yaw(3.25),1.02)
+ }
+ tile(mut p,0.0,-0.3,0.0,42.0,0.56,8.0,if hall {0x532936} else {0x26304A})
+ let slide=if title || g.stage==3 {0.0f32} else {t*4.8}
+ for i in 0..25 {
+  let x=i.to_f32()*1.3-15.6-slide%1.3
+  tile(mut p,x,-0.05,0.0,1.264,0.1,7.92,if hall {0x68363A} else {0x3D4766})
+ }
+ for l in [-1.0f32,1.0] {
+  tile(mut p,0.0,0.012,l*1.31,38.0,0.025,0.072,0xD59C63)
+  tile(mut p,0.0,0.015,l*3.94,38.0,0.05,0.14,0xD39045)
+  tile(mut p,0.0,0.87*l+0.95,-4.43,42.0,0.16,0.24,0xB62C2E)
+ }
+ for j in 0..9 {
+  let x=j.to_f32()*4.0-15.0-slide%4.0
+  tile(mut p,x,0.96,-4.5,0.33,2.05,0.4,0x9D1F30)
+  tile(mut p,x,2.02,-4.5,0.49,0.16,0.47,0xFFAF58)
+  if hall {
+   tile(mut p,x,4.0,-5.4,0.62,9.0,0.62,0x9C1723)
+   tile(mut p,x,3.24,-5.4,0.74,0.21,0.74,0xF4A637)
+   tile(mut p,x,5.05,-5.4,4.1,0.52,0.66,0x6D2535)
+  }
+  let pos=v(x,2.67,-4.43)
+  obj(mut p,7,pos,rz(0.11*(t*4.0+x).cos()),0.79)
+  p.lamp(pos,kit.rgb(0xFF4C11),4.4,2.4)
+  if fire {
+   for h in 0..6 {
+    let a=h.to_f32()
+    let pt=v(x+0.57*a,0.58,-4.72)
+    ray(mut p,pt,pt.plus(v(0.55,3.4+1.5*(t*9.0+x+a*5.0).sin(),0.0)),1.18,if h%2==0 {0xFF4209} else {0xFFAD16})
+   }
+  }
+ }
+ for i in 0..66 {
+  let a=i.to_f32()
+  let at=v((a*11.7+5000.0-t*2.7)%26.0-13.0,(a*4.29+t*1.64)%9.0,-6.0+(a*2.31)%8.0)
+  ray(mut p,at,at.plus(v(0.12,-0.06,0.0)),0.048,0xFF8428)
+ }
+}
+fn scene(g:Play,mut p:kit.Picture) {
+ let t=g.ticks.to_f32()/60.0
+ let title=g.state==.Menu
+ let boss=g.stage==3
+ let a=beat(g).to_f32()
+ let f=g.phase.to_f32()
+ let z=goal(g)
+ let shake=(g.freeze.to_f32()+g.hit.to_f32()*0.41)*0.045*(t*161.0).sin()
+ p.camera=if title {kit.camera(v(0.1,2.1,7.5),v(0.0,1.93,0.0),37.0)} else {kit.camera(v(0.0,7.5+shake,12.8+shake),v(shake,1.14,0.0),41.0)}
+ world(g,mut p,t,title)
+ if title {
+  person(mut p,0,v(-2.34,0.0,0.85),t,0.08,0.55,0.0,true)
+  person(mut p,3,v(2.54,0.0,0.11),t,0.06,0.37,0.0,true)
+  return
+ }
+ let lift=1.68*(g.jump.to_f32()*3.14159/44.0).sin()
+ let cut=if g.slash==0 {0.0f32} else {(g.slash.to_f32()*0.12566).sin()}
+ let x= -3.48+0.42*cut
+ person(mut p,0,v(x,0.0,g.z),t,if boss {0.12} else {1.0},cut,lift,g.stage<3)
+ if g.stage==4 {obj(mut p,4,v(x+0.46,1.38+lift,g.z+0.36),yaw(2.86),0.41)}
+ if g.clear>0 || g.state==.Won {return}
+ let q=(f/a).min(1.0)
+ let b=(f-a).max(0.0)
+ let enemy=if boss {5.7-6.81*q*q+2.94*(b/24.0).min(1.0)} else {7.0-8.0*q-b*0.19}
+ let target=if boss && f<a {0xFF214Bu32} else {0x27F9EEu32}
+ if !vault(g) {
+  for i in 0..8 {
+   let tx=i.to_f32()*1.31-3.5
+   ray(mut p,v(tx,0.055,z),v(tx+0.89,0.055,z),0.111,target)
+  }
+  p.ring(v(-3.48,0.06,z),kit.turn_about(kit.RIGHT,1.57),0.83,0.077,kit.rgb(target),2.0)
+ }
+ if vault(g) {
+  let hx=7.0-10.48*q-b*0.21
+  tile(mut p,hx,0.38,0.0,0.6,0.75,8.0,0x461422)
+  for l in [-1.0f32,1.0] {ray(mut p,v(hx+l*0.25,0.8,-4.0),v(hx+l*0.25,0.8,4.0),0.23,0xFF4521)}
+  for i in 0..12 {
+   let k=i.to_f32()
+   ray(mut p,v(hx,0.48,k*0.68-3.92),v(hx+0.25,1.22+0.25*(t*21.0+k).cos(),k*0.68-3.92),0.4,0xFF9819)
+  }
+ } else if g.stage==2 {
+  if !g.good {
+   let pos=v(7.0-10.48*q-b*0.2,1.05+0.16*(t*6.0).sin(),z)
+   obj(mut p,4,pos,yaw(3.14+0.51*(t*3.0).cos()),0.86)
+   p.lamp(pos,kit.rgb(0x32EBFF),4.0,2.2)
+   p.ring(pos.plus(v(0.0,0.22,0.0)),kit.Turn {},1.12,0.059,kit.rgb(0xFFB224),2.2)
+  }
+ } else if g.stage==4 {
+  for j in [-2.62f32,0.0,2.62] {
+   if (j-z).abs()>1.0 {
+    let xx=7.0-10.48*q-b*0.24
+    tile(mut p,xx,1.5,j,0.74,3.0,1.94,0x451632)
+    for l in [-1.0f32,1.0] {ray(mut p,v(xx,0.12,j+0.82*l),v(xx,3.1,j+0.82*l),0.29,0xFF390E)}
+    ray(mut p,v(xx-0.4,0.3,j-0.76),v(xx-0.4,2.67,j+0.76),0.24,0xFFAD22)
+   }
+  }
+ } else {
+  let strike=kit.soft(a-15.0,a,f)*(1.0-kit.soft(a+3.0,a+22.0,f))
+  let push=if g.good {1.0-g.flash.to_f32()/21.0} else {0.0f32}
+  if !g.good || boss || g.flash>3 {
+   person(mut p,if boss {3u32} else {2u32},v(enemy+push*push*5.0,0.0,z),t,1.0-q*0.72,strike,if boss {0.0} else {push*2.0},true)
+  }
+  if boss {
+   let dash=kit.soft(a+38.0,a+52.0,f)
+   let hand=v(x+1.44,2.26+0.19*(t*5.0).cos(),g.z)
+   let face=hand.mix(v(enemy-1.25,1.47,z),dash)
+   obj(mut p,1,face,yaw(-1.57).then(rz(-0.36)),1.13)
+   if dash>0.05 {ray(mut p,hand,face,0.45,0xFFB631)}
+   if f<=a {ray(mut p,v(enemy-0.6,0.24,z),v(-5.0,0.24,z),0.21,0xFF235E)}
+  }
+ }
+ if g.flash>0 || g.hit>0 {
+  let r=1.0-(g.flash.to_f32()+g.hit.to_f32())/22.0
+  let loc=v(if g.hit>0 {x} else if boss {1.43} else if g.stage<2 {-1.41} else {x},1.49,g.z)
+  for j in 0..24 {
+   let i=j.to_f32()
+   let dir=v((i*2.4).sin(),(i*2.4).cos(),0.47*(i*7.8).sin()).times((0.62+r*1.56)*(1.0+0.46*(i*9.0).cos()))
+   ray(mut p,loc.plus(dir),loc.plus(dir.times(r)),0.13*(1.0-r),if g.hit>0 {0xFF123A} else if j%2==0 {0xFF9E1A} else {0xFFFB95})
+  }
+ }
+}

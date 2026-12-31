@@ -1,0 +1,15 @@
+seed 1
+level medium
+hold begin 1
+wait 1
+hold begin 1
+wait 530
+expect state = lost
+expect hp = 0
+hold retry 1
+expect state = playing
+expect hp = 4
+expect wave = 0
+hold strike 132
+expect hp = 4
+expect sound.clash = 1

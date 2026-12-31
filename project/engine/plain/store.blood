@@ -1,0 +1,97 @@
+/// The game's models and figures share one allowance for pictures. A file is dealt with as a whole,
+/// even if several of its materials use the same picture. Only drawing moves this clock.
+namespace plain
+
+fn texture_budget(level: u32) -> u64 {
+    if level == 0 { 250000000 } else if level == 1 { 450000000 } else { 750000000 }
+}
+
+struct Room {
+    seen: u64 = 0
+    full: u64 = 0
+    tail: u64 = 0
+    small: bool = false
+    loading: bool = false
+    pending: u64 = 0
+    /// Not asked for again before this picture: the last time it didn't come.
+    not_before: u64 = 0
+}
+struct Store {
+    budget: u64
+    frame: u64 = 0
+    bytes: u64 = 0
+    rooms: Vec<Room> = []
+}
+fn Store.wait_for(mut s: Store, file: u64) {
+    while s.rooms.len() <= file { s.rooms.push(Room {}) }
+    s.rooms[file].pending += 1
+}
+fn Store.upload(mut s: Store, file: u64, full: u64, tail: u64) {
+    let r = s.rooms[file]
+    if r.loading { s.bytes += full - tail } else {
+        s.rooms[file].full += full
+        s.rooms[file].tail += tail
+        s.bytes += full
+    }
+    s.rooms[file].pending -= 1
+    if s.rooms[file].pending == 0 {
+        s.rooms[file].loading = false
+        s.rooms[file].small = false
+    }
+}
+/// Files that have just come into view and need a new copy. No second request while one is on its way.
+fn Store.shown(mut s: Store, files: [u64]) -> Vec<u64> {
+    s.frame += 1
+    let again: Vec<u64> = []
+    for n in files {
+        if n >= s.rooms.len() { continue }
+        s.rooms[n].seen = s.frame
+        if s.rooms[n].small && !s.rooms[n].loading && s.frame >= s.rooms[n].not_before {
+            s.rooms[n].loading = true
+            again.push(n)
+        }
+    }
+    again
+}
+/// So many pictures later a file that didn't come again is asked for once more, ten seconds or so.
+const LATER: u64 = 600
+/// It didn't come again. Its small pictures stay, and the game goes on.
+fn Store.missed(mut s: Store, file: u64) {
+    s.rooms[file].loading = false
+    s.rooms[file].not_before = s.frame + LATER
+}
+/// Whether this file has to shrink at once. Before the first picture nobody knows what it will show, and all files are on their way: without
+/// this every texture would be on the card before the first is let go. What that picture shows is then asked for again.
+fn Store.overflows(mut s: Store, file: u64) -> bool {
+    let r = s.rooms[file]
+    if s.frame > 0 || s.bytes <= s.budget || r.pending > 0 || r.full <= r.tail { return false }
+    s.rooms[file].small = true
+    s.bytes -= r.full - r.tail
+    true
+}
+/// What files that were asked for again will bring, as long as they aren't here.
+fn Store.coming(s: Store) -> u64 {
+    let n: u64 = 0
+    for r in s.rooms { if r.loading && r.pending == 0 { n += r.full - r.tail } }
+    n
+}
+/// Returns the files to shrink, oldest first. Room is made for what is on its way, too. Never choose the current picture or the two before it.
+/// A game may exceed its budget if only these files are left.
+fn Store.trim(mut s: Store) -> Vec<u64> {
+    let gone: Vec<u64> = []
+    let coming = s.coming()
+    while s.bytes + coming > s.budget {
+        let oldest = s.rooms.len()
+        for k in 0..s.rooms.len() {
+            let r = s.rooms[k]
+            if r.small || r.pending > 0 || r.loading || r.full <= r.tail { continue }
+            if r.seen != 0 && s.frame <= r.seen + 2 { continue }
+            if oldest == s.rooms.len() || r.seen < s.rooms[oldest].seen { oldest = k }
+        }
+        if oldest == s.rooms.len() { break }
+        s.rooms[oldest].small = true
+        s.bytes -= s.rooms[oldest].full - s.rooms[oldest].tail
+        gone.push(oldest)
+    }
+    gone
+}

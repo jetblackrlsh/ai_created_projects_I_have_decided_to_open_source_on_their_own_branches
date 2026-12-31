@@ -1,0 +1,26 @@
+namespace game
+test "lost stage retains checkpoint score only" {
+ let g=Play {stage:3,hp:0,state:.Lost,bank:1550,points:2400}
+ reset(mut g)
+ assert g.stage==3
+ assert g.hp==4
+ assert g.points==1550
+}
+test "a slash in the wrong lane misses" {
+ let g=Play {state:.Playing,z:2.62,lane:2.62,phase:130,slash:16}
+ let s=kit.Sound.new(registered())
+ fight(mut g,kit.Input {},mut s)
+ assert g.hp==3
+}
+test "the last frame is too late to clear a beam" {
+ let g=Play {stage:4,wave:1,phase:82}
+ let s=kit.Sound.new(registered())
+ fight(mut g,kit.Input {now:kit.Moves {held:kit.holding([5])}},mut s)
+ assert g.hp==3
+}
+test "jump seven frames before the beam clears it" {
+ let g=Play {stage:4,wave:1,phase:82,jump:39}
+ let s=kit.Sound.new(registered())
+ fight(mut g,kit.Input {},mut s)
+ assert g.hp==4
+}

@@ -1,0 +1,347 @@
+/// Text and boxes on top of the picture, fixed to its corners and edges and never to pixels.
+///
+///     p.words.text(.TopLeft, 3.0, 3.0, 5.0, kit.rgb(0xFFFFFF), "Lamps ${g.lamps}")
+///     p.words.bar(.BottomLeft, 3.0, 3.0, 30.0, 2.5, g.health, kit.rgb(0xE04040))
+///
+/// All lengths are hundredths of the picture's shorter side, so everything keeps its place and its share of the picture
+/// on every screen. x and y go inwards from the corner or edge; from a middle they go right and down. That same corner
+/// (or middle) of the box or the text is put there. Later ones lie on top.
+namespace kit
+
+@derive(Copy, Eq, Show)
+pub enum Corner { TopLeft, Top, TopRight, Left, Middle, Right, BottomLeft, Bottom, BottomRight }
+
+priv fn corner_name(c: Corner) -> str {
+    match c {
+        .TopLeft => "tl", .Top => "t", .TopRight => "tr", .Left => "l", .Middle => "c", .Right => "r"
+        .BottomLeft => "bl", .Bottom => "b", .BottomRight => "br"
+    }
+}
+/// Which share of the way across and down it is: 0, a half or 1.
+priv fn corner_share(c: Corner) -> (f32, f32) {
+    match c {
+        .TopLeft => (0.0, 0.0), .Top => (0.5, 0.0), .TopRight => (1.0, 0.0)
+        .Left => (0.0, 0.5), .Middle => (0.5, 0.5), .Right => (1.0, 0.5)
+        .BottomLeft => (0.0, 1.0), .Bottom => (0.5, 1.0), .BottomRight => (1.0, 1.0)
+    }
+}
+
+/// Where a box comes to lie, in pixels from the top left: x, y, width, height. For hosts that draw boxes themselves,
+/// and for finding out whether the mouse is over one.
+pub fn placed(corner: Corner, x: f32, y: f32, w: f32, h: f32, width: f32, height: f32) -> [f32; 4] {
+    let unit = width.min(height) / 100.0
+    let (sx, sy) = corner_share(corner)
+    // from the right and from the bottom, inwards is backwards
+    let (dx, dy) = (if sx == 1.0 { -x } else { x }, if sy == 1.0 { -y } else { y })
+    [width * sx + (dx - w * sx) * unit, height * sy + (dy - h * sy) * unit, w * unit, h * unit]
+}
+
+/// Whether the pointer is on a box anchored to `.Middle`, `.Top` or `.Bottom` (`x, y, w, h` in the same hundredths as `p.words`).
+/// Needs `.mouse(.Point).even()` in `about()`, and matches `placed` in landscape windows (`width >= height`), where the shorter side is the height.
+/// Returns `false` for left/right corners (which depend on window width), non-finite inputs, or non-positive sizes.
+pub fn over_at(now: Moves, corner: Corner, x: f32, y: f32, w: f32, h: f32) -> bool {
+    if !(now.point_x.is_finite() && now.point_y.is_finite() && x.is_finite() && y.is_finite() && w.is_finite() && h.is_finite()) { return false }
+    if w <= 0.0 || h <= 0.0 { return false }
+    let mx = now.point_x * 50.0
+    if mx < x - w * 0.5 || mx > x + w * 0.5 { return false }
+    match corner {
+        .Middle => {
+            let my = -now.point_y * 50.0
+            my >= y - h * 0.5 && my <= y + h * 0.5
+        }
+        .Top => {
+            let my = (1.0 - now.point_y) * 50.0
+            my >= y && my <= y + h
+        }
+        .Bottom => {
+            let my = (1.0 + now.point_y) * 50.0
+            my >= y && my <= y + h
+        }
+        _ => false
+    }
+}
+
+/// Whether the pointer is on a box anchored to `.Middle` (`x, y, w, h` in hundredths, as in `p.words.box(.Middle, ..)`).
+/// Needs `.mouse(.Point).even()` in `about()`, and matches `placed` in landscape windows (`width >= height`).
+pub fn over(now: Moves, x: f32, y: f32, w: f32, h: f32) -> bool { over_at(now, .Middle, x, y, w, h) }
+
+/// What is to be written, as the host reads it: one thing a line (cli/CONTRACT.md, "Text and boxes").
+pub struct Words {
+    priv lines: str
+    /// Whether something in it was no number and became 0; `Picture.mend` tells of it.
+    priv odd: bool = false
+    /// Whether an icon had a path that isn't allowed and was left out; `Picture.mend` tells of it.
+    priv bad_icon: bool = false
+    /// Whether an image had a file name that isn't allowed and was left out; `Picture.mend` tells of it.
+    priv bad_image: bool = false
+    /// The game writes with a font of its own, so the measures below don't hold. It is set once and stays.
+    priv own_letters: bool = false
+}
+
+pub fn Words.new() -> Words { Words { lines: "" } }
+/// Whether a number in it was infinite or none at all.
+pub fn Words.is_odd(w: Words) -> bool { w.odd }
+/// Whether an icon had a path that isn't allowed.
+pub fn Words.has_bad_icon(w: Words) -> bool { w.bad_icon }
+/// Whether an image had a file name that isn't allowed.
+pub fn Words.has_bad_image(w: Words) -> bool { w.bad_image }
+pub fn Words.clear(mut w: Words) { w.lines = "" ; w.odd = false ; w.bad_icon = false ; w.bad_image = false }
+pub fn Words.lines(w: Words) -> view str from { w } { w.lines }
+
+/// Numbers for the host: at most three decimals, and 0 for what is none.
+priv fn Words.put(mut w: Words, x: f32) {
+    if !x.is_finite() { w.odd = true }
+    w.lines.push(" ")
+    std.text.push_f32(mut w.lines, if x.is_finite() { x.clamp(-10000.0, 10000.0) } else { 0.0 }, 3)
+}
+
+/// `round`: the radius of its corners.
+pub fn Words.box(mut w: Words, corner: Corner, x: f32, y: f32, wide: f32, high: f32, round: f32, color: Color) {
+    w.lines.push("box ")
+    w.lines.push(corner_name(corner))
+    for v in [x, y, long(wide), long(high), long(round)] { w.put(v) }
+    w.lines.push(" ")
+    w.lines.push(color.hex())
+    w.lines.push("\n")
+}
+/// Only SVG path commands MLHVCSQTAZ (upper or lower), digits, space, comma, point and minus, at most 1,500 signs.
+priv fn valid_icon_path(path: str) -> bool {
+    let n: u32 = 0
+    for c in path.chars() {
+        n += 1
+        if n > 1500 { return false }
+        let ok = (c >= 48 && c <= 57) || c == 32 || c == 44 || c == 45 || c == 46
+            || c == 77 || c == 76 || c == 72 || c == 86 || c == 67 || c == 83 || c == 81 || c == 84 || c == 65 || c == 90
+            || c == 109 || c == 108 || c == 104 || c == 118 || c == 99 || c == 115 || c == 113 || c == 116 || c == 97 || c == 122
+        if !ok { return false }
+    }
+    n > 0
+}
+/// One vector icon on a 100 x 100 field, placed as a `size` by `size` box. A path with other signs or over 1,500 signs is left out and reported as a problem.
+pub fn Words.icon(mut w: Words, corner: Corner, x: f32, y: f32, size: f32, color: Color, path: str) {
+    if !valid_icon_path(path) { w.bad_icon = true ; return }
+    w.lines.push("icon ")
+    w.lines.push(corner_name(corner))
+    for v in [x, y, long(size)] { w.put(v) }
+    w.lines.push(" ")
+    w.lines.push(color.hex())
+    w.lines.push(" ")
+    w.lines.push(path)
+    w.lines.push("\n")
+}
+/// Only small letters, digits, _, - and / below assets/, ending in .webp, .jpg or .png, with no leading, trailing or double /.
+priv fn valid_image_file(file: str) -> bool {
+    let ext_len: u64 = if file.ends_with(".webp") { 5 } else if file.ends_with(".jpg") || file.ends_with(".png") { 4 } else { return false }
+    let bytes = std.bytes.of_str(file)
+    if bytes.len() <= ext_len { return false }
+    let stem = bytes.len() - ext_len
+    if bytes[0] == 47 || bytes[stem - 1] == 47 { return false }
+    let prev: u8 = 0
+    for i in 0..stem {
+        let c = bytes[i]
+        let ok = (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95 || c == 45 || c == 47
+        if !ok || (c == 47 && prev == 47) { return false }
+        prev = c
+    }
+    true
+}
+/// One image from `assets/`, fitted into a `wide` by `high` box. `dim` is 1.0 at full brightness down to 0.0 (e.g. 0.35 when unavailable).
+/// A file name that doesn't match `[a-z0-9_/-]+\.(webp|jpg|png)` is left out and reported as a problem.
+pub fn Words.image(mut w: Words, corner: Corner, x: f32, y: f32, wide: f32, high: f32, file: str, dim: f32) {
+    if !valid_image_file(file) { w.bad_image = true ; return }
+    if !dim.is_finite() { w.odd = true }
+    let d = if dim.is_finite() { dim.clamp(0.0, 1.0) } else { 1.0 }
+    w.lines.push("image ")
+    w.lines.push(corner_name(corner))
+    for v in [x, y, long(wide), long(high)] { w.put(v) }
+    w.lines.push(" ")
+    w.lines.push(file)
+    if d < 1.0 { w.put(d) }
+    w.lines.push("\n")
+}
+/// One line of text, `size` high. A line end in it becomes a space.
+pub fn Words.text(mut w: Words, corner: Corner, x: f32, y: f32, size: f32, color: Color, text: str) {
+    w.lines.push("text ")
+    w.lines.push(corner_name(corner))
+    for v in [x, y, long(size)] { w.put(v) }
+    w.lines.push(" ")
+    w.lines.push(color.hex())
+    w.lines.push(" ")
+    for c in text.chars() { std.text.push_scalar(mut w.lines, if c < 32 { 32 } else { c }) }
+    w.lines.push("\n")
+}
+/// How wide a text of this size comes out, in the same hundredths, so that a box can be made to fit:
+///
+///     let wide = p.words.width(5.0, says) ?? 60.0
+///     p.words.box(.Bottom, 0.0, 6.0, wide + 6.0, 9.0, 2.0, kit.rgb(0x101418).faded(0.7))
+///     p.words.text(.Bottom, 0.0, 8.0, 5.0, kit.rgb(0xFFFFFF), says)
+///
+/// It adds up the letters. The page moves pairs like AV together and a few like LA apart, so a text comes out a little
+/// narrower than this, up to 7 hundredths in capitals, or a hair wider, at most 3 hundredths of its size for such a pair.
+/// So leave some room beside it. Letters outside of Western Europe's are only guessed.
+/// `.None` when the game has a font of its own, for its letters are not known here.
+pub fn Words.width(w: Words, size: f32, text: str) -> Option<f32> {
+    if w.own_letters { return .None }
+    if !size.is_finite() { return .Some(0.0) }
+    let size = size.clamp(0.0, 10000.0)
+    let (sum, many) = (0.0f32, 0.0f32)
+    for c in text.chars() {
+        let wide = letter_wide(c)
+        sum += wide
+        // a soft hyphen isn't seen and takes no room
+        if wide > 0.0 { many += 1.0 }
+    }
+    // the page sets large words closer: `.title` in cli/web/index.html, from size 7 on
+    .Some(size * (if size >= 7.0 { sum - 20.0 * many } else { sum }) / 1000.0)
+}
+/// A letter's width in thousandths of the size, with the space the page leaves behind it.
+priv fn letter_wide(c: u32) -> f32 {
+    // a line end and its like are written as a space
+    if c < 32 { return WIDE[0].to_f32() }
+    if c < 127 { return WIDE[(c - 32).to_u64()].to_f32() }
+    if c >= 160 && c < 256 { return WIDE_MARKED[(c - 160).to_u64()].to_f32() }
+    // what the font may not have: the widest letter of the alphabet, and more for Chinese signs and little pictures
+    if c < 0x1100 { 900.0 } else { 1400.0 }
+}
+/// Measured in the browser with cli/web/letters.ttf and the page's style for `.text`; cli/tests/widths.test.mjs does it again.
+/// From the space to `~`; the figures are all equally wide.
+priv const WIDE: [u16; 95] = [
+    215, 317, 330, 657, 516, 817, 650, 168, 313, 313, 395, 480, 247, 379, 257, 432, 522, 522, 522, 522, 522, 522, 522, 522,
+    522, 522, 319, 281, 480, 480, 480, 471, 804, 567, 557, 548, 560, 528, 504, 552, 572, 258, 527, 564, 508, 642, 603, 559,
+    541, 536, 552, 528, 531, 572, 555, 786, 553, 543, 495, 381, 432, 381, 454, 472, 228, 493, 513, 492, 513, 499, 348, 505,
+    506, 250, 246, 493, 234, 762, 506, 505, 517, 517, 357, 461, 343, 504, 475, 692, 481, 461, 427, 349, 195, 349, 516
+]
+/// From the hard space, 160, to 255: signs, and letters with marks.
+priv const WIDE_MARKED: [u16; 96] = [
+    215, 317, 492, 576, 566, 622, 195, 464, 376, 836, 320, 507, 480, 0, 456, 353, 383, 480, 313, 314, 228, 511, 568, 235,
+    165, 187, 339, 507, 773, 756, 856, 471, 567, 567, 567, 567, 567, 567, 856, 548, 528, 528, 528, 528, 258, 258, 258, 258,
+    606, 603, 559, 559, 559, 559, 559, 428, 624, 572, 572, 572, 572, 543, 531, 524, 492, 492, 492, 492, 492, 492, 770, 492,
+    498, 498, 498, 498, 220, 220, 220, 220, 508, 506, 503, 503, 503, 503, 503, 480, 512, 506, 506, 506, 506, 461, 505, 461
+]
+/// A bar that is full at 1 and empty at 0, on a dark ground. It fills from the left.
+pub fn Words.bar(mut w: Words, corner: Corner, x: f32, y: f32, wide: f32, high: f32, full: f32, color: Color) {
+    let wide = long(wide)
+    if !full.is_finite() { w.odd = true }
+    let k = if full.is_finite() { full.clamp(0.0, 1.0) } else { 0.0 }
+    w.box(corner, x, y, wide, high, high * 0.3, rgb(0x101418).faded(0.6))
+    if k == 0.0 { return }
+    let (sx, _) = corner_share(corner)
+    // its left end stays where it is, whichever corner it is fixed to
+    let shift = wide * (1.0 - k) * sx
+    w.box(corner, if sx == 1.0 { x + shift } else { x - shift }, y, wide * k, high, high * 0.3, color)
+}
+/// A key cap on a dark tag, with the key's name centered inside it:
+///
+///     p.words.key(.BottomLeft, 3.0, 3.0, 3.5, "Q")
+///     p.words.key(.Bottom, 0.0, 4.0, 3.5, "Space")
+pub fn Words.key(mut w: Words, corner: Corner, x: f32, y: f32, size: f32, name: str) {
+    if !(x.is_finite() && y.is_finite() && size.is_finite()) { w.odd = true }
+    let s = if size.is_finite() { long(size).min(10000.0) } else { 0.0 }
+    let high = s * 1.45
+    let tw = if w.width(s, name) is .Some(measured) {
+        measured
+    } else {
+        let chars = 0.0f32
+        for c in name.chars() { if c != 0xAD { chars += 1.0 } }
+        s * 0.62 * chars
+    }
+    let wide = (tw + s * 0.8).max(high)
+    let round = s * 0.28
+    w.box(corner, x, y, wide, high, round, rgb(0x181D26).faded(0.82))
+    let (sx, sy) = corner_share(corner)
+    let tx = if sx == 0.5 { x } else { x + (wide - tw) * 0.5 }
+    let ty = if sy == 0.5 { y } else { y + (high - s) * 0.5 }
+    w.text(corner, tx, ty, s, rgb(0xFFFFFF), name)
+}
+
+test "Words.icon writes valid SVG paths and drops invalid, newline or oversized paths" {
+    let w = Words.new()
+    w.icon(.Bottom, -12.0, 5.0, 4.5, rgb(0xF6E3B4), "M10 10 L90 10 L50 90 Z")
+    assert !w.has_bad_icon() && w.lines() == "icon b -12.000 5.000 4.500 F6E3B4FF M10 10 L90 10 L50 90 Z\n"
+    for bad in ["M0 0 <script>", "M0 0 X10 10", "M0 0\nL10 10", "M0 0\rL10 10", ""] {
+        let bw = Words.new()
+        bw.icon(.TopLeft, 2.0, 2.0, 4.0, rgb(0xFFFFFF), bad)
+        assert bw.has_bad_icon() && bw.lines().is_empty()
+    }
+    let long_path = "M0 0"
+    for _ in 0..500u32 { long_path.push(" L1 1") }
+    let too_long = Words.new()
+    too_long.icon(.TopLeft, 2.0, 2.0, 4.0, rgb(0xFFFFFF), long_path)
+    assert too_long.has_bad_icon() && too_long.lines().is_empty()
+}
+
+test "Words.image writes rectangular asset paths with optional dim and drops bad file names" {
+    let w = Words.new()
+    w.image(.TopLeft, 3.0, 4.0, 12.0, 8.0, "ui/banner.webp", 1.0)
+    w.image(.Bottom, -9.8, 3.5, 7.6, 7.6, "ui/skill.jpg", 0.35)
+    assert !w.has_bad_image() && !w.is_odd()
+    assert w.lines() == "image tl 3.000 4.000 12.000 8.000 ui/banner.webp\nimage b -9.800 3.500 7.600 7.600 ui/skill.jpg 0.350\n"
+    for bad in ["../secret.png", "/abs.webp", "ui//double.png", "ui/end/", "UI/caps.webp", "ui/bad.svg", "ui/a\nb.png", "ui/space name.png", ".webp", ""] {
+        let bw = Words.new()
+        bw.image(.TopLeft, 1.0, 1.0, 5.0, 5.0, bad, 1.0)
+        assert bw.has_bad_image() && bw.lines().is_empty()
+    }
+}
+
+test "over and over_at handle Y inversion, exact edges, .Middle/.Top/.Bottom, unsupported corners, and invalid inputs" {
+    // Y inversion: positive point_y is UP (negative y in .Middle, near 0 in .Top, near 100 in .Bottom)
+    let up = Moves { point_x: 0.2, point_y: 0.4 }     // mx = +10, my_middle = -20, from_top = 30, from_bottom = 70
+    assert over(up, 10.0, -20.0, 10.0, 10.0)
+    assert !over(up, 10.0, 20.0, 10.0, 10.0)
+    assert over_at(up, .Top, 10.0, 25.0, 10.0, 10.0)
+    assert !over_at(up, .Top, 10.0, 35.0, 10.0, 10.0)
+    assert over_at(up, .Bottom, 10.0, 65.0, 10.0, 10.0)
+    assert !over_at(up, .Bottom, 10.0, 75.0, 10.0, 10.0)
+
+    // Exact edges inclusive (dyadic floats avoid 0.3f32 rounding); just outside is false
+    // Middle box x=12.5, y=-12.5, w=12.5, h=12.5 -> mx in [6.25, 18.75], my in [-18.75, -6.25] -> point_x, point_y in [0.125, 0.375]
+    assert over(Moves { point_x: 0.125, point_y: 0.375 }, 12.5, -12.5, 12.5, 12.5)
+    assert over(Moves { point_x: 0.375, point_y: 0.125 }, 12.5, -12.5, 12.5, 12.5)
+    assert !over(Moves { point_x: 0.124, point_y: 0.25 }, 12.5, -12.5, 12.5, 12.5)
+    assert !over(Moves { point_x: 0.376, point_y: 0.25 }, 12.5, -12.5, 12.5, 12.5)
+    assert !over(Moves { point_x: 0.25, point_y: 0.376 }, 12.5, -12.5, 12.5, 12.5)
+    assert !over(Moves { point_x: 0.25, point_y: 0.124 }, 12.5, -12.5, 12.5, 12.5)
+
+    // Top and Bottom exact edges: y=6.25, h=12.5 -> [6.25, 18.75] -> point_y in [0.625, 0.875] / [-0.875, -0.625]
+    assert over_at(Moves { point_x: 0.0, point_y: 0.875 }, .Top, 0.0, 6.25, 25.0, 12.5)
+    assert over_at(Moves { point_x: 0.0, point_y: 0.625 }, .Top, 0.0, 6.25, 25.0, 12.5)
+    assert !over_at(Moves { point_x: 0.0, point_y: 0.876 }, .Top, 0.0, 6.25, 25.0, 12.5)
+    assert !over_at(Moves { point_x: 0.0, point_y: 0.624 }, .Top, 0.0, 6.25, 25.0, 12.5)
+    assert over_at(Moves { point_x: 0.0, point_y: -0.875 }, .Bottom, 0.0, 6.25, 25.0, 12.5)
+    assert over_at(Moves { point_x: 0.0, point_y: -0.625 }, .Bottom, 0.0, 6.25, 25.0, 12.5)
+    assert !over_at(Moves { point_x: 0.0, point_y: -0.876 }, .Bottom, 0.0, 6.25, 25.0, 12.5)
+    assert !over_at(Moves { point_x: 0.0, point_y: -0.624 }, .Bottom, 0.0, 6.25, 25.0, 12.5)
+
+    // Matches placed() across landscape window sizes
+    for (width, height) in [(1280.0f32, 720.0f32), (1920.0, 1080.0), (2560.0, 1080.0), (1000.0, 1000.0)] {
+        for (corner, bx, by, bw, bh) in [(Corner.Middle, -12.0f32, 8.0f32, 11.4f32, 11.4f32), (Corner.Top, 15.0, 4.0, 18.0, 7.0), (Corner.Bottom, -20.0, 6.0, 14.0, 9.0)] {
+            let r = placed(corner, bx, by, bw, bh, width, height)
+            for (px, py, want) in [
+                (r[0] + r[2] * 0.5, r[1] + r[3] * 0.5, true),
+                (r[0] + 0.5, r[1] + 0.5, true),
+                (r[0] + r[2] - 0.5, r[1] + r[3] - 0.5, true),
+                (r[0] - 0.5, r[1] + r[3] * 0.5, false),
+                (r[0] + r[2] + 0.5, r[1] + r[3] * 0.5, false),
+                (r[0] + r[2] * 0.5, r[1] - 0.5, false),
+                (r[0] + r[2] * 0.5, r[1] + r[3] + 0.5, false),
+            ] {
+                let m = Moves { point_x: (px * 2.0 - width) / height, point_y: 1.0 - 2.0 * py / height }
+                assert over_at(m, corner, bx, by, bw, bh) == want
+            }
+        }
+    }
+
+    // Left/right corners depend on window width and return false
+    for c in [Corner.TopLeft, .TopRight, .Left, .Right, .BottomLeft, .BottomRight] {
+        assert !over_at(Moves { point_x: 0.0, point_y: 0.0 }, c, 0.0, 0.0, 100.0, 100.0)
+    }
+    // Non-positive sizes and non-finite numbers return false
+    let nan = std.f32.NAN
+    let inf = std.f32.INFINITY
+    assert !over(Moves {}, 0.0, 0.0, 0.0, 10.0)
+    assert !over(Moves {}, 0.0, 0.0, 10.0, -2.0)
+    assert !over(Moves { point_x: nan, point_y: 0.0 }, 0.0, 0.0, 10.0, 10.0)
+    assert !over(Moves { point_x: 0.0, point_y: inf }, 0.0, 0.0, 10.0, 10.0)
+    assert !over(Moves {}, nan, 0.0, 10.0, 10.0)
+    assert !over(Moves {}, 0.0, 0.0, inf, 10.0)
+}

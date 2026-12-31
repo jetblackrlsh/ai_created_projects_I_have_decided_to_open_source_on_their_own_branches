@@ -1,0 +1,181 @@
+/// The shadows of lamps. A lamp with `casts` gets six small shadow maps, one for each side of a cube round it. A side is drawn only when
+/// something on it is another than it was: a hall whose pillars and lamps stand still costs a look into the maps and nothing else, and
+/// someone who walks through it, or a plant in the wind, only the sides that they are on. thing.wgsl looks into the maps, lamp_cast.wgsl draws them.
+namespace plain
+
+/// The maps, how they are read, and for each side its numbers and their group.
+priv const LAMP_MAPS: u32 = 700
+priv const LAMP_LOOK: u32 = 701
+priv const LAMP_SIDES: u32 = 710
+priv const LAMP_GROUPS: u32 = 800
+/// The same as in thing.wgsl.
+priv const LAMP_NARROW: f32 = 0.97
+/// So many lamps on each level, pixels along one side of a map, and looks into it.
+priv const LAMP_SLOTS: [u64; 3] = [2, 8, 12]
+priv const LAMP_PIXELS: [u32; 3] = [256, 384, 512]
+priv const LAMP_LOOKS: [f32; 3] = [4.0, 6.0, 10.0]
+
+/// To the right, up and ahead for each side. Two sides look the same way round, so one of them is a mirror; nobody sees that in a shadow.
+priv const SIDE_WAYS: [(kit.Vec3, kit.Vec3, kit.Vec3); 6] = [
+    (kit.Vec3 { x: 0.0, y: 0.0, z: 1.0 }, kit.Vec3 { x: 0.0, y: 1.0, z: 0.0 }, kit.Vec3 { x: 1.0, y: 0.0, z: 0.0 })
+    (kit.Vec3 { x: 0.0, y: 0.0, z: 1.0 }, kit.Vec3 { x: 0.0, y: 1.0, z: 0.0 }, kit.Vec3 { x: -1.0, y: 0.0, z: 0.0 })
+    (kit.Vec3 { x: 1.0, y: 0.0, z: 0.0 }, kit.Vec3 { x: 0.0, y: 0.0, z: 1.0 }, kit.Vec3 { x: 0.0, y: 1.0, z: 0.0 })
+    (kit.Vec3 { x: 1.0, y: 0.0, z: 0.0 }, kit.Vec3 { x: 0.0, y: 0.0, z: 1.0 }, kit.Vec3 { x: 0.0, y: -1.0, z: 0.0 })
+    (kit.Vec3 { x: 1.0, y: 0.0, z: 0.0 }, kit.Vec3 { x: 0.0, y: 1.0, z: 0.0 }, kit.Vec3 { x: 0.0, y: 0.0, z: 1.0 })
+    (kit.Vec3 { x: 1.0, y: 0.0, z: 0.0 }, kit.Vec3 { x: 0.0, y: 1.0, z: 0.0 }, kit.Vec3 { x: 0.0, y: 0.0, z: -1.0 })
+]
+
+struct LampMaps {
+    /// Whether the maps have their size. Until a game has a lamp that throws shadows they are one pixel.
+    has_room: bool = false
+    slots: Vec<LampSlot> = []
+}
+/// Six maps of one lamp, and for each what is on it. 0: it has to be drawn in any case.
+@derive(Copy)
+struct LampSlot { at: kit.Vec3 = kit.Vec3 {}, taken: bool = false, drawn: [u64; 6] = [0, 0, 0, 0, 0, 0] }
+
+/// A thing that throws a shadow. `thing`: which it is among those on the card, and `mark` is another number whenever it stands, turns or
+/// looks different. `sways`: the wind moves it, so it is another in every picture and its mark says nothing.
+@derive(Copy)
+struct Caster { mesh: u32, thing: u32, block: Block, mark: u64, sways: bool = false }
+
+@overflow(wrap)
+priv fn marked(h: u64, floats: [f32]) -> u64 {
+    let out = h
+    for v in floats { out = (out ^ v.to_bits().to_u64()) * 0x100000001b3 }
+    out
+}
+priv const MARK: u64 = 0xcbf29ce484222325
+
+fn caster_of(t: kit.Thing, mesh: u32, place: u32, block: Block, sways: bool) -> Caster {
+    Caster {
+        mesh, thing: place, block, sways
+        mark: marked(MARK, [mesh.to_f32(), t.at.x, t.at.y, t.at.z, t.size.x, t.size.y, t.size.z, t.turn.x, t.turn.y, t.turn.z, t.turn.w])
+    }
+}
+/// Whether some of it may stand on this side of a lamp. `ahead` and the four edges of the side each cut a part away.
+fn Block.is_on(c: Block, side: u64, lamp: kit.Vec3, reach: f32) -> bool {
+    let from = c.middle.minus(lamp)
+    let (right, up, ahead) = SIDE_WAYS[side]
+    if c.goes(from, ahead) <= 0.0 || -c.goes(from, ahead.times(-1.0)) > reach { return false }
+    // a map sees a little more than its quarter
+    let wide = ahead.times(1.0 / LAMP_NARROW)
+    c.goes(from, wide.plus(right)) > 0.0 && c.goes(from, wide.minus(right)) > 0.0 && c.goes(from, wide.plus(up)) > 0.0 && c.goes(from, wide.minus(up)) > 0.0
+}
+
+/// What never changes, at the opening.
+fn Painter.prepare_lamps(mut p: Painter) {
+    p.out.sampler(LAMP_LOOK, true, false, .Some(.Less), 1)
+    p.out.texture(LAMP_MAPS, 1, 1, 2, 1, .Depth32, render.TARGET | render.SAMPLED)
+}
+/// The maps in their size. They are made when the first lamp throws shadows: many games have none.
+priv fn Painter.make_lamp_room(mut p: Painter) {
+    let level = p.level.to_u64()
+    p.lamp_maps.has_room = true
+    p.lamp_maps.slots = [LampSlot {} for _ in 0..LAMP_SLOTS[level]]
+    p.free_seen_groups()
+    p.out.free(LAMP_MAPS)
+    p.out.texture(LAMP_MAPS, LAMP_PIXELS[level], LAMP_PIXELS[level], (LAMP_SLOTS[level] * 6).to_u32(), 1, .Depth32, render.TARGET | render.SAMPLED)
+    p.seen_groups()
+    for i in 0..(LAMP_SLOTS[level] * 6).to_u32() {
+        p.out.buffer(LAMP_SIDES + i, 64, render.UNIFORM)
+        p.out.group(LAMP_GROUPS + i, FRAME_LAYOUT, [(.Uniform, LAMP_SIDES + i)])
+    }
+}
+
+/// How depth in a map goes with the distance ahead: `a + b / far`, 0 at `clear` and 1 at the lamp's reach.
+fn lamp_depth(l: Light) -> (f32, f32) {
+    // never past the middle of its reach, also for a lamp that reaches only a few centimetres
+    let most = l.reach * 0.5
+    let near = l.clear.clamp(most.min(0.02), most)
+    let a = l.reach / (l.reach - near)
+    (a, -a * near)
+}
+/// Which maps each lamp has in this picture. One that stands where it stood keeps its own.
+fn Painter.lamp_slots(mut p: Painter, lamps: [Light]) -> Vec<Option<u64>> {
+    let out: Vec<Option<u64>> = [Option<u64>.None for _ in lamps]
+    let any = false
+    for l in lamps { if l.casts { any = true } }
+    if !any { return out }
+    if !p.lamp_maps.has_room { p.make_lamp_room() }
+    let used: Vec<bool> = [false for _ in p.lamp_maps.slots]
+    let (many, most) = (0u64, used.len())
+    // the strongest come first; those after the last map light without shadows
+    let wants: Vec<u64> = []
+    for i in 0..lamps.len() { if lamps[i].casts && many < most { wants.push(i) ; many += 1 } }
+    for i in wants { for s in 0..most { if out[i].is_none() && !used[s] && p.lamp_maps.slots[s].taken && p.lamp_maps.slots[s].at == lamps[i].at { out[i] = .Some(s) ; used[s] = true } } }
+    for i in wants {
+        if out[i].is_some() { continue }
+        for s in 0..most {
+            if used[s] { continue }
+            used[s] = true
+            out[i] = .Some(s)
+            p.lamp_maps.slots[s] = LampSlot { at: lamps[i].at, taken: true }
+            break
+        }
+    }
+    out
+}
+/// Four numbers for each lamp, as `lamp_shades` in frame.wgsl.
+fn Painter.lamp_floats(p: Painter, lamps: [Light], slots: [Option<u64>]) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..LAMPS {
+        if i < lamps.len() { if slots[i] is .Some(s) {
+            let (a, b) = lamp_depth(lamps[i])
+            for v in [(s * 6).to_f32(), a, b, LAMP_LOOKS[p.level.to_u64()]] { out.push(v) }
+            continue
+        } }
+        for v in [-1.0f32, 0.0, 0.0, 0.0] { out.push(v) }
+    }
+    out
+}
+/// Draws every side on which something is new.
+fn Painter.lamp_passes<O: Others>(mut p: Painter, others: O, lamps: [Light], slots: [Option<u64>], casters: [Caster], eye: kit.Vec3) {
+    let stand = others.stand()
+    for i in 0..lamps.len() {
+        let .Some(s) = slots[i] else { continue }
+        let l = lamps[i]
+        let (a, b) = lamp_depth(l)
+        for side in 0..6u64 {
+            // somebody who moves is another in every picture
+            let alive = false
+            for (at, size) in stand {
+                let body = Block { middle: at, halves: [kit.vec3(size * 0.6, 0.0, 0.0), kit.vec3(0.0, size * 0.6, 0.0), kit.vec3(0.0, 0.0, size * 0.6)] }
+                if body.is_on(side, l.at, l.reach) { alive = true }
+            }
+            let (here, sways): (Vec<Caster>, bool) = ([], false)
+            let mark = marked(MARK, [l.reach, l.clear])
+            for c in casters { if c.block.is_on(side, l.at, l.reach) { here.push(c) ; mark = mark_both(mark, c.mark) ; if c.sways { sways = true } } }
+            // 0 says that it has to be drawn
+            if mark == 0 { mark = 1 }
+            if !alive && !sways && p.lamp_maps.slots[s].drawn[side] == mark { continue }
+            p.lamp_maps.slots[s].drawn[side] = if alive || sways { 0 } else { mark }
+
+            let layer = (s * 6 + side).to_u32()
+            let (right, up, ahead) = SIDE_WAYS[side]
+            let from = l.at.minus(eye)
+            let bytes = std.bytes.Bytes.with_capacity(64)
+            let _ = put(mut bytes, [right.x, right.y, right.z, a, up.x, up.y, up.z, b, ahead.x, ahead.y, ahead.z, 0.0, from.x, from.y, from.z, LAMP_NARROW])
+            p.out.write_buffer(LAMP_SIDES + layer, 0, bytes.view_of())
+            p.out.pass(1, [], .Some(render.DepthTarget { texture: LAMP_MAPS, layer, clear: .Some(1.0) }))
+            p.out.use_group(1, LAMP_GROUPS + layer)
+            if !here.is_empty() {
+                let last = 0u32
+                p.out.use_group(0, FRAME_GROUP)
+                p.out.vertices(1, THINGS, 0)
+                // equal things that stand side by side are one draw
+                let k: u64 = 0
+                while k < here.len() {
+                    let many: u64 = 1
+                    while k + many < here.len() && here[k + many].mesh == here[k].mesh && here[k + many].thing == here[k].thing + many.to_u32() { many += 1 }
+                    last = p.draw_thing(Draw { mesh: here[k].mesh, count: many.to_u32(), first: here[k].thing, casting: 0 }, LAMP_SHADE, last)
+                    k += many
+                }
+            }
+            if alive { others.shade_lamp(mut p) }
+            p.out.end_pass()
+        }
+    }
+}
+@overflow(wrap)
+priv fn mark_both(a: u64, b: u64) -> u64 { (a ^ b) * 0x100000001b3 }

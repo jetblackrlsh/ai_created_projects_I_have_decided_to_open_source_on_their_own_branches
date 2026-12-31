@@ -1,0 +1,273 @@
+/// The little vector maths that posing needs, in the order Godot 4.7.2 does it. Only `+ - * /`
+/// and square roots underneath, so every platform gives the same bits.
+namespace model
+
+@derive(Copy, Eq)
+pub struct Vec3 { pub x: f32 = 0.0, pub y: f32 = 0.0, pub z: f32 = 0.0 }
+
+@derive(Copy, Eq)
+pub struct Quat { pub x: f32 = 0.0, pub y: f32 = 0.0, pub z: f32 = 0.0, pub w: f32 = 1.0 }
+
+/// A node's own move, turn and scale, relative to its parent.
+@derive(Copy, Eq)
+pub struct Trs { pub move_by: Vec3 = Vec3 {}, pub turn: Quat = Quat {}, pub scale: Vec3 = Vec3 { x: 1.0, y: 1.0, z: 1.0 } }
+
+/// A 3x4 matrix as three rows, the last column being the translation: 48 bytes, the GPU's
+/// `mat3x4f` when a point is multiplied from the left, `vec4f(p, 1) * m`.
+@derive(Copy)
+pub struct Affine { pub m: [f32; 12] }
+
+/// An axis-aligned box. Empty while `lo` is above `hi`.
+@derive(Copy, Eq)
+pub struct Box3 {
+    pub lo: Vec3 = Vec3 { x: 1000000000.0, y: 1000000000.0, z: 1000000000.0 }
+    pub hi: Vec3 = Vec3 { x: -1000000000.0, y: -1000000000.0, z: -1000000000.0 }
+}
+
+@inline
+pub fn Vec3.minus(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
+@inline
+pub fn Vec3.plus(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z } }
+@inline
+pub fn Vec3.times(a: Vec3, s: f32) -> Vec3 { Vec3 { x: a.x * s, y: a.y * s, z: a.z * s } }
+@inline
+pub fn Vec3.dot(a: Vec3, b: Vec3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+@inline
+pub fn Vec3.cross(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x } }
+@inline
+pub fn Vec3.over(a: Vec3, s: f32) -> Vec3 { Vec3 { x: a.x / s, y: a.y / s, z: a.z / s } }
+@inline
+pub fn Vec3.negated(a: Vec3) -> Vec3 { Vec3 { x: -a.x, y: -a.y, z: -a.z } }
+/// What is left of `a` along the plane with unit normal `n`.
+pub fn Vec3.slide(a: Vec3, n: Vec3) -> Vec3 { a.minus(n.times(a.dot(n))) }
+pub fn Vec3.is_zero(a: Vec3) -> bool { a.x.abs() < EPSILON && a.y.abs() < EPSILON && a.z.abs() < EPSILON }
+pub fn Vec3.length(a: Vec3) -> f32 { a.dot(a).sqrt() }
+pub fn Vec3.normalized(a: Vec3) -> Vec3 {
+    let l = a.length()
+    if l == 0.0 { Vec3 {} } else { Vec3 { x: a.x / l, y: a.y / l, z: a.z / l } }
+}
+@inline
+pub fn Vec3.lerp(a: Vec3, b: Vec3, c: f32) -> Vec3 {
+    Vec3 { x: a.x + (b.x - a.x) * c, y: a.y + (b.y - a.y) * c, z: a.z + (b.z - a.z) * c }
+}
+
+@inline
+pub fn Quat.dot(a: Quat, b: Quat) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w }
+
+priv const TOO_SHORT: f32 = std.f32.from_bits(0x358637bd)   // 0.000001
+/// The unit quaternion, or no turn for one too short to have a direction.
+pub fn Quat.normalized(q: Quat) -> Quat {
+    let l = q.dot(q).sqrt()
+    if l < TOO_SHORT { return Quat {} }
+    let s: f32 = 1.0 / l
+    Quat { x: q.x * s, y: q.y * s, z: q.z * s, w: q.w * s }
+}
+
+@inline
+pub fn Quat.inverse(q: Quat) -> Quat { Quat { x: -q.x, y: -q.y, z: -q.z, w: q.w } }
+
+@inline
+pub fn Quat.times(a: Quat, b: Quat) -> Quat {
+    Quat {
+        x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y
+        y: a.w * b.y + a.y * b.w + a.z * b.x - a.x * b.z
+        z: a.w * b.z + a.z * b.w + a.x * b.y - a.y * b.x
+        w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z
+    }
+}
+
+/// `v` turned by a unit quaternion.
+@inline
+pub fn Quat.turned(q: Quat, v: Vec3) -> Vec3 {
+    let u = Vec3 { x: q.x, y: q.y, z: q.z }
+    let uv = u.cross(v)
+    v.plus(uv.times(q.w).plus(u.cross(uv)).times(2.0))
+}
+
+/// The shortest turn from one direction to another.
+pub fn arc(from: Vec3, to: Vec3) -> Quat {
+    let (a, b) = (from.normalized(), to.normalized())
+    let d = a.dot(b)
+    if d.abs() > ALMOST_ONE {
+        if d >= 0.0 { return Quat {} }
+        // opposite: half a turn about anything square to it
+        let side = if a.x.abs() <= a.y.abs() && a.x.abs() <= a.z.abs() { Vec3 { x: 1.0 } } else if a.y.abs() <= a.z.abs() { Vec3 { y: 1.0 } } else { Vec3 { z: 1.0 } }
+        let n = a.cross(side).normalized()
+        return Quat { x: n.x, y: n.y, z: n.z, w: 0.0 }
+    }
+    let c = a.cross(b)
+    let s: f32 = ((1.0 + d) * 2.0).sqrt()
+    Quat { x: c.x / s, y: c.y / s, z: c.z / s, w: s * 0.5 }.normalized()
+}
+priv const ALMOST_ONE: f32 = std.f32.from_bits(0x3f7ffffc)
+
+// Sine and arccosine in 64 bits, after FreeBSD's msun (see THIRD-PARTY-NOTICES.md). Rounded to 32
+// bits they equal the C library's, which Godot uses, for all but a few inputs in a hundred million.
+// That matters once: thinning a clip compares speeds so closely that the last bit decides.
+
+priv const SIN_0: f64 = std.f64.from_bits(0xbfc5555555555549)
+priv const SIN_1: f64 = std.f64.from_bits(0x3f8111111110f8a6)
+priv const SIN_2: f64 = std.f64.from_bits(0xbf2a01a019c161d5)
+priv const SIN_3: f64 = std.f64.from_bits(0x3ec71de357b1fe7d)
+priv const SIN_4: f64 = std.f64.from_bits(0xbe5ae5e68a2b9ceb)
+priv const SIN_5: f64 = std.f64.from_bits(0x3de5d93a5acfd57c)
+priv const COS_0: f64 = std.f64.from_bits(0x3fa555555555554c)
+priv const COS_1: f64 = std.f64.from_bits(0xbf56c16c16c15177)
+priv const COS_2: f64 = std.f64.from_bits(0x3efa01a019cb1590)
+priv const COS_3: f64 = std.f64.from_bits(0xbe927e4f809c52ad)
+priv const COS_4: f64 = std.f64.from_bits(0x3e21ee9ebdb4b1c4)
+priv const COS_5: f64 = std.f64.from_bits(0xbda8fae9be8838d4)
+priv const ACOS_P0: f64 = std.f64.from_bits(0x3fc5555555555555)
+priv const ACOS_P1: f64 = std.f64.from_bits(0xbfd4d61203eb6f7d)
+priv const ACOS_P2: f64 = std.f64.from_bits(0x3fc9c1550e884455)
+priv const ACOS_P3: f64 = std.f64.from_bits(0xbfa48228b5688f3b)
+priv const ACOS_P4: f64 = std.f64.from_bits(0x3f49efe07501b288)
+priv const ACOS_P5: f64 = std.f64.from_bits(0x3f023de10dfdf709)
+priv const ACOS_Q0: f64 = std.f64.from_bits(0xc0033a271c8a2d4b)
+priv const ACOS_Q1: f64 = std.f64.from_bits(0x40002ae59c598ac8)
+priv const ACOS_Q2: f64 = std.f64.from_bits(0xbfe6066c1b8d0159)
+priv const ACOS_Q3: f64 = std.f64.from_bits(0x3fb3b8c5b12e9282)
+priv const HALF_PI: f64 = std.f64.from_bits(0x3ff921fb54442d18)
+priv const WHOLE_PI: f64 = std.f64.from_bits(0x400921fb54442d18)
+
+/// The sine of an angle from 0 to pi, which is all a slerp needs.
+priv fn sin_wide(a: f64) -> f64 {
+    let x: f64 = if a > HALF_PI { WHOLE_PI - a } else { a }
+    let z: f64 = x * x
+    if x < 0.7853981633974483 {
+        return x + x * z * (SIN_0 + z * (SIN_1 + z * (SIN_2 + z * (SIN_3 + z * (SIN_4 + z * SIN_5)))))
+    }
+    let y: f64 = HALF_PI - x
+    let w: f64 = y * y
+    1.0 - (0.5 * w - w * w * (COS_0 + w * (COS_1 + w * (COS_2 + w * (COS_3 + w * (COS_4 + w * COS_5))))))
+}
+
+priv fn asin_part(z: f64) -> f64 {
+    let p: f64 = z * (ACOS_P0 + z * (ACOS_P1 + z * (ACOS_P2 + z * (ACOS_P3 + z * (ACOS_P4 + z * ACOS_P5)))))
+    p / (1.0 + z * (ACOS_Q0 + z * (ACOS_Q1 + z * (ACOS_Q2 + z * ACOS_Q3))))
+}
+
+/// The angle whose cosine is `x`, from 0 to pi. Outside -1..1 it stops at the ends.
+pub fn acos(c: f32) -> f32 {
+    let x: f64 = c.to_f64()
+    if x >= 1.0 { return 0.0 }
+    if x <= -1.0 { return WHOLE_PI.to_f32() }
+    if x.abs() < 0.5 { return (HALF_PI - (x + x * asin_part(x * x))).to_f32() }
+    let z: f64 = (1.0 - x.abs()) * 0.5
+    let r: f64 = z.sqrt()
+    let up: f64 = 2.0 * (r + r * asin_part(z))
+    (if x < 0.0 { WHOLE_PI - up } else { up }).to_f32()
+}
+
+/// Godot's `Quaternion.slerp`: the short way round, a straight blend when nearly equal.
+pub fn Quat.slerp(a: Quat, to: Quat, c: f32) -> Quat {
+    let cosom = a.dot(to)
+    let b = to
+    if cosom < 0.0 {
+        cosom = -cosom
+        b = Quat { x: -to.x, y: -to.y, z: -to.z, w: -to.w }
+    }
+    let (s0, s1) = (1.0 - c, c)
+    if 1.0 - cosom > EPSILON {
+        let omega = acos(cosom)
+        let sinom: f32 = sin_wide(omega.to_f64()).to_f32()
+        s0 = (sin_wide((1.0 - c.to_f64()) * omega.to_f64()) / sinom.to_f64()).to_f32()
+        s1 = sin_wide((c * omega).to_f64()).to_f32() / sinom
+    }
+    Quat { x: s0 * a.x + s1 * b.x, y: s0 * a.y + s1 * b.y, z: s0 * a.z + s1 * b.z, w: s0 * a.w + s1 * b.w }
+}
+
+/// Godot's CMP_EPSILON, 0.00001 as a float.
+pub const EPSILON: f32 = std.f32.from_bits(0x3727c5ac)
+
+/// Godot's `is_equal_approx` for floats.
+pub fn near(a: f32, b: f32) -> bool {
+    if a == b { return true }
+    let t = EPSILON * a.abs()
+    if t < EPSILON { t = EPSILON }
+    (a - b).abs() < t
+}
+
+/// Godot's `is_equal_approx` for doubles, which is what it compares times with.
+pub fn near_time(a: f64, b: f64) -> bool {
+    if a == b { return true }
+    let t: f64 = 0.00001 * a.abs()
+    if t < 0.00001 { t = 0.00001 }
+    (a - b).abs() < t
+}
+
+pub fn Vec3.near(a: Vec3, b: Vec3) -> bool { near(a.x, b.x) && near(a.y, b.y) && near(a.z, b.z) }
+pub fn Quat.near(a: Quat, b: Quat) -> bool { near(a.x, b.x) && near(a.y, b.y) && near(a.z, b.z) && near(a.w, b.w) }
+
+pub fn Affine.identity() -> Affine { Affine { m: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0] } }
+
+pub fn Trs.to_affine(t: Trs) -> Affine {
+    let q = t.turn
+    let s: f32 = 2.0 / q.dot(q)
+    let (xs, ys, zs) = (q.x * s, q.y * s, q.z * s)
+    let (wx, wy, wz) = (q.w * xs, q.w * ys, q.w * zs)
+    let (xx, xy, xz) = (q.x * xs, q.x * ys, q.x * zs)
+    let (yy, yz, zz) = (q.y * ys, q.y * zs, q.z * zs)
+    let (sx, sy, sz) = (t.scale.x, t.scale.y, t.scale.z)
+    Affine { m: [
+        (1.0 - (yy + zz)) * sx, (xy - wz) * sy, (xz + wy) * sz, t.move_by.x,
+        (xy + wz) * sx, (1.0 - (xx + zz)) * sy, (yz - wx) * sz, t.move_by.y,
+        (xz - wy) * sx, (yz + wx) * sy, (1.0 - (xx + yy)) * sz, t.move_by.z,
+    ] }
+}
+
+/// First `b`, then `a`.
+pub fn Affine.times(a: Affine, b: Affine) -> Affine {
+    let out = Affine.identity()
+    for r in 0..3u64 {
+        let (x, y, z) = (a.m[r * 4], a.m[r * 4 + 1], a.m[r * 4 + 2])
+        for c in 0..4u64 { out.m[r * 4 + c] = x * b.m[c] + y * b.m[4 + c] + z * b.m[8 + c] }
+        out.m[r * 4 + 3] += a.m[r * 4 + 3]
+    }
+    out
+}
+
+@inline
+pub fn Affine.point(a: Affine, p: Vec3) -> Vec3 {
+    Vec3 {
+        x: a.m[0] * p.x + a.m[1] * p.y + a.m[2] * p.z + a.m[3]
+        y: a.m[4] * p.x + a.m[5] * p.y + a.m[6] * p.z + a.m[7]
+        z: a.m[8] * p.x + a.m[9] * p.y + a.m[10] * p.z + a.m[11]
+    }
+}
+
+pub fn Box3.is_empty(b: Box3) -> bool { b.lo.x > b.hi.x }
+
+pub fn Box3.add(mut b: Box3, p: Vec3) {
+    b.lo = Vec3 { x: std.num.min(b.lo.x, p.x), y: std.num.min(b.lo.y, p.y), z: std.num.min(b.lo.z, p.z) }
+    b.hi = Vec3 { x: std.num.max(b.hi.x, p.x), y: std.num.max(b.hi.y, p.y), z: std.num.max(b.hi.z, p.z) }
+}
+
+pub fn Box3.add_box(mut b: Box3, o: Box3) {
+    if o.is_empty() { return }
+    b.add(o.lo)
+    b.add(o.hi)
+}
+
+/// The box around this box after `m`.
+pub fn Box3.moved(b: Box3, m: Affine) -> Box3 {
+    let out = Box3 {}
+    if b.is_empty() { return out }
+    for i in 0..8u64 {
+        out.add(m.point(Vec3 {
+            x: if i & 1 == 0 { b.lo.x } else { b.hi.x }
+            y: if i & 2 == 0 { b.lo.y } else { b.hi.y }
+            z: if i & 4 == 0 { b.lo.z } else { b.hi.z }
+        }))
+    }
+    out
+}
+
+pub fn Box3.grown(b: Box3, by: f32) -> Box3 {
+    if b.is_empty() { return b }
+    Box3 { lo: Vec3 { x: b.lo.x - by, y: b.lo.y - by, z: b.lo.z - by }, hi: Vec3 { x: b.hi.x + by, y: b.hi.y + by, z: b.hi.z + by } }
+}
+
+pub fn Box3.has(b: Box3, p: Vec3) -> bool {
+    p.x >= b.lo.x && p.x <= b.hi.x && p.y >= b.lo.y && p.y <= b.hi.y && p.z >= b.lo.z && p.z <= b.hi.z
+}

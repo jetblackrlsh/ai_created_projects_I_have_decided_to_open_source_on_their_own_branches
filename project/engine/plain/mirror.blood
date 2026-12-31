@@ -1,0 +1,110 @@
+/// A wet floor. All that stands on it is painted a second time as an eye below the floor would see it, at half the size, and the floor
+/// shows that picture: sharp in a puddle, blurred on damp stone. A true mirror, so it also shows what is outside of the picture, such as
+/// the top of a pillar. It needs no other shaders than the things: thing.wgsl reads and makes it.
+namespace plain
+
+priv const MIRRORED: u32 = 880
+priv const MIRROR_DEPTH: u32 = 881
+/// What the things read while the mirror is made: the same as OPEN_GROUP, but not the mirror itself.
+priv const INNER_GROUP: u32 = 882
+priv const MIRROR_FRAME: u32 = 883
+priv const MIRROR_FRAME_GROUP: u32 = 884
+priv const MIRROR_VIEWS: u32 = 885
+priv const MIRROR_GROUPS: u32 = 890
+/// Sizes of it, each half the one before, for a rougher floor.
+priv const MIRROR_SIZES: u32 = 5
+/// Where numbers stand in the frame, in bytes.
+priv const FRAME_SIZE_AT: u32 = 224
+priv const FRAME_WET_AT: u32 = 1040
+
+/// Half the size of the light, or nothing while no game wanted a mirror.
+@derive(Copy)
+struct Mirror { wide: u32 = 0, high: u32 = 0 }
+
+fn Painter.prepare_mirror(mut p: Painter) {
+    p.out.buffer(MIRROR_FRAME, FRAME_BYTES, render.UNIFORM)
+    p.out.group(MIRROR_FRAME_GROUP, FRAME_LAYOUT, [(.Uniform, MIRROR_FRAME)])
+}
+/// The picture that shows in the floor. White where there is none: then nothing reads it.
+fn Painter.mirror_picture(p: Painter) -> u32 { if p.mirror.wide > 0 { MIRRORED } else { WHITE } }
+/// Gives the mirror its room. The low level has none: a wet floor mirrors only the sky there.
+fn Painter.fit_mirror(mut p: Painter, wanted: bool) {
+    let (wide, high) = (std.num.max(p.inner.0 / 2, 32), std.num.max(p.inner.1 / 2, 32))
+    if !wanted || p.mirror.wide == wide && p.mirror.high == high { return }
+    p.free_seen_groups()
+    if p.mirror.wide > 0 {
+        for n in 0..MIRROR_SIZES { p.out.free(MIRROR_GROUPS + n) }
+        for n in 0..MIRROR_SIZES { p.out.free(MIRROR_VIEWS + n) }
+        for id in [MIRRORED, MIRROR_DEPTH] { p.out.free(id) }
+    }
+    p.mirror = Mirror { wide, high }
+    p.out.texture(MIRRORED, wide, high, 1, MIRROR_SIZES, .Rgba16Float, render.SAMPLED | render.TARGET)
+    p.out.texture(MIRROR_DEPTH, wide, high, 1, 1, .Depth32, render.TARGET)
+    for n in 0..MIRROR_SIZES {
+        p.out.view(MIRROR_VIEWS + n, MIRRORED, n, 0)
+        p.out.group(MIRROR_GROUPS + n, ONE_LAYOUT, [(.Texture, MIRROR_VIEWS + n), (.Sampler, SMOOTH)])
+    }
+    p.seen_groups()
+}
+/// Whether this picture has a floor that mirrors, for this eye. Not where the pace leaves out all that is fine: it paints much a second time.
+fn Painter.has_mirror(p: Painter, picture: kit.Picture) -> bool {
+    p.ease.detail > 0.0 && if picture.wet is .Some(w) { w.much.is_finite() && w.level.is_finite() && w.much > 0.0 && w.level < picture.camera.at.y } else { false }
+}
+/// Four numbers for frame.wgsl: how high the floor is above the eye, how wet, 1 with a mirror and 2 inside of it, the mirror's sizes.
+fn wet_floats(picture: kit.Picture, kind: f32) -> [f32; 4] {
+    let .Some(w) = picture.wet else { return [0.0, 0.0, 0.0, 1.0] }
+    if !(w.level.is_finite() && w.much.is_finite()) { return [0.0, 0.0, 0.0, 1.0] }
+    [w.level - picture.camera.at.y, w.much.clamp(0.0, 1.0), kind, MIRROR_SIZES.to_f32()]
+}
+/// The camera's matrix as the floor mirrors it. Right and left change places too, so that triangles still run the same way round; who
+/// reads the picture reads it from right to left. `floor`: its height above the eye.
+fn mirrored(m: [f32; 16], floor: f32) -> [f32; 16] {
+    let out = m
+    for i in 0..4u64 {
+        out[12 + i] = m[12 + i] + 2.0 * floor * m[4 + i]
+        out[4 + i] = -m[4 + i]
+    }
+    for k in 0..4u64 { out[k * 4] = -out[k * 4] }
+    out
+}
+/// What shows in the floor. What lies below it is thrown away by thing.wgsl, up to 4 mm above.
+fn mirror_sight(picture: kit.Picture, aspect: f32) -> Sight {
+    let floor = wet_floats(picture, 2.0)[0]
+    let s = sight_of(mirrored(picture.camera.matrix(aspect), floor), picture.camera.at)
+    s.floor = .Some(floor)
+    s
+}
+/// Paints it. `frame`: the bytes of the picture's own frame, which it takes over but for the way it looks.
+fn Painter.paint_mirror<O: Others>(mut p: Painter, others: O, picture: kit.Picture, frame: [u8], draws: [Draw], aspect: f32, view: View) {
+    let c = picture.camera
+    let edge = (c.lens * 0.5).tan()
+    let (r, u) = (c.right().times(edge * aspect), c.up.times(edge))
+    let wet = wet_floats(picture, 2.0)
+    p.out.write_buffer(MIRROR_FRAME, 0, frame)
+    let look = std.bytes.Bytes.with_capacity(112)
+    // plain surfaces are enough in there. The rays of the sky are turned over in the same way as the matrix
+    let _ = put(mut look, mirrored(c.matrix(aspect), wet[0])) && put(mut look, [-r.x, r.y, -r.z, 0.0, u.x, -u.y, u.z, picture.vivid.clamp(0.0, 1.0), c.ahead.x, -c.ahead.y, c.ahead.z, picture.mist.clamp(0.0, 10.0) * 0.1])
+    p.out.write_buffer(MIRROR_FRAME, 0, look.view_of())
+    let (wide, high) = (p.mirror.wide.to_f32(), p.mirror.high.to_f32())
+    let size = std.bytes.Bytes.with_capacity(16)
+    let _ = put(mut size, [wide, high, 1.0 / wide, 1.0 / high])
+    p.out.write_buffer(MIRROR_FRAME, FRAME_SIZE_AT, size.view_of())
+    let floor = std.bytes.Bytes.with_capacity(16)
+    let _ = put(mut floor, wet)
+    p.out.write_buffer(MIRROR_FRAME, FRAME_WET_AT, floor.view_of())
+
+    let black: Option<[f32; 4]> = .Some([0.0, 0.0, 0.0, 1.0])
+    p.out.pass(1, [render.ColorTarget { texture: MIRRORED, clear: black }], .Some(render.DepthTarget { texture: MIRROR_DEPTH, clear: .Some(0.0) }))
+    p.out.use_group(0, MIRROR_FRAME_GROUP)
+    p.out.use_group(1, p.light.group())
+    p.out.use_group(3, INNER_GROUP)
+    if !draws.is_empty() {
+        p.out.vertices(1, THINGS, 0)
+        p.draw_things(draws, THING_ALONE)
+    }
+    others.mirror(view, mut p)
+    p.out.use_pipeline(PIPELINES + SKY)
+    p.out.draw(3, 1, 0, 0)
+    p.out.end_pass()
+    for n in 1..MIRROR_SIZES { p.over(SHRINK, MIRRORED, n, MIRROR_GROUPS + n - 1, black) }
+}
