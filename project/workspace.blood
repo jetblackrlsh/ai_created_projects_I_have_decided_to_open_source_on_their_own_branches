@@ -1,0 +1,4 @@
+Workspace {
+    toolchain: "0.0.26"
+    members: ["game", "engine/figure", "engine/kit", "engine/lens", "engine/model", "engine/plain", "engine/render", "engine/sun", "engine/texture"]
+}

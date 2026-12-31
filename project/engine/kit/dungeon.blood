@@ -1,0 +1,613 @@
+/// Rooms and corridors from a seed, for games that need a new place every time.
+///
+///     let d = kit.dungeon(seed, kit.Plan { rooms: 12, wide: 61, deep: 61 })
+///     // the level for the walker, the camera and the picture: the floor first, then the walls, as few blocks as it takes
+///     let level = d.solids()
+///     let hero = kit.walker(d.rooms[d.start].middle)
+///     // who waits where: six places in a room, apart from each other and from the doors
+///     for r in d.rooms { if r.kind == .Fight { for at in d.places(r, 6, seed) { .. } } }
+///     // a door that is shut, at the end of the level, until the game takes it out:
+///     level.push(d.doors[0].solid(0.3))
+///     // in `draw`: for s in g.level { p.solid(s, kit.rgb(0x8A8378)) ; p.of(.Stone) }
+///
+/// Every room can be reached from the start, by more than one way where there is a loop. The goal is the room that is the
+/// farthest to walk. The same seed and plan give the same dungeon. A next floor is `kit.Plan { floor: 1, .. }`: another
+/// dungeon of the same plan, for one floor at a time is enough to play in.
+///
+/// It lies round (0, 0, 0) and its floor is y = 0. It is made of square cells: a room is some cells wide, a wall one thick.
+namespace kit
+
+/// What a dungeon should be like. Cells unless something else is said. Numbers that can't be are moved to the nearest that can.
+@derive(Copy, Eq, Show)
+pub struct Plan {
+    pub wide: u32 = 73
+    pub deep: u32 = 73
+    /// So many, or as many as there is ground for: a room with its walls and ways needs about 11 by 11, squeezed 7 by 7.
+    pub rooms: u32 = 16
+    pub smallest: u32 = 5
+    pub largest: u32 = 9
+    /// More space round the rooms, 1 to 4.
+    pub apart: u32 = 2
+    /// Target extra links per room, at least one extra link if possible. More are added to give the start and five
+    /// other rooms two ways out each. With fewer than six rooms every neighbouring pair is linked.
+    pub loops: f32 = 0.2
+    /// So many rooms lie close together as a quarter, with one large hall each.
+    pub quarter: u32 = 6
+    /// Above 1 rooms and ways stretch along x, below 1 along z.
+    pub along: f32 = 1.0
+    /// Corridors and doors three cells wide. false: one.
+    pub broad: bool = true
+    /// Which one below the other.
+    pub floor: u32 = 0
+    /// Metres. Cells are 1 to 100 across, walls 2 to 100 high.
+    pub cell: f32 = 2.4
+    pub high: f32 = 4.4
+    /// A ceiling at that height. Without one the sun comes in.
+    pub roof: bool = false
+}
+
+/// What a room is for, as a suggestion: calm after a fight, treasure at a dead end.
+@derive(Copy, Eq, Show)
+pub enum RoomKind { Start, Fight, Arena, Treasure, Key, Rest, Goal }
+
+@derive(Copy, Eq, Show)
+pub struct Room {
+    /// On its floor. Never in a wall or a pillar, and one can stand all round it.
+    pub middle: Vec3
+    /// Metres, wall to wall.
+    pub size: Vec3
+    pub kind: RoomKind
+    /// 0 calm, 1 the hardest.
+    pub hard: f32
+    /// So many doors from the start.
+    pub depth: u32
+    /// So many metres to walk from the start, going straight.
+    pub walk: f32
+    /// On the shortest way from the start to the goal.
+    pub on_way: bool
+    priv x: i32
+    priv y: i32
+    priv w: i32
+    priv h: i32
+    priv quarter: u64
+    priv cut: Cut
+}
+/// What is missing in a room.
+@derive(Copy, Eq, Show)
+priv enum Cut { Nothing, Corner, Corners, Pillars }
+
+/// An opening in a room's wall.
+@derive(Eq)
+pub struct Door {
+    /// Which room's, and which rooms one gets to by it.
+    pub room: u64
+    pub to: Vec<u64>
+    /// Its middle, on the floor and inside the wall.
+    pub at: Vec3
+    /// Out of the room, one metre long.
+    pub way: Vec3
+    /// Metres.
+    pub wide: f32
+    pub high: f32
+}
+/// What shuts it, so many metres thick.
+pub fn Door.solid(d: Door, thick: f32) -> Solid {
+    block(d.at.plus(UP.times(d.high * 0.5)), if d.way.x != 0.0 { vec3(thick, d.high, d.wide) } else { vec3(d.wide, d.high, thick) })
+}
+
+/// Two rooms with a way between them.
+@derive(Copy, Eq, Show)
+pub struct Link {
+    pub from: u64
+    pub to: u64
+    /// Every room can be reached without it.
+    pub loops: bool
+}
+
+@derive(Eq)
+pub struct Dungeon {
+    pub plan: Plan
+    pub rooms: Vec<Room>
+    pub doors: Vec<Door>
+    pub links: Vec<Link>
+    /// Their numbers in `rooms`.
+    pub start: u64
+    pub goal: u64
+    /// For each cell: its room and 1 more, or 0.
+    priv in_room: Vec<u32>
+    priv open: Vec<bool>
+}
+
+pub fn dungeon(seed: u64, plan: Plan) -> Dungeon {
+    let plan = possible(plan)
+    let r = dice(seed, "dungeon ${plan.floor}")
+    let rooms = lay_out(plan, mut r)
+    let (start, links) = connect(plan, mut rooms, mut r)
+    dig(plan, move rooms, links, start)
+}
+
+priv fn possible(p: Plan) -> Plan {
+    let smallest = std.num.clamp(p.smallest, 3, 15)
+    Plan {
+        wide: std.num.clamp(p.wide, 21, 250)
+        deep: std.num.clamp(p.deep, 21, 250)
+        rooms: std.num.clamp(p.rooms, 2, 80)
+        smallest
+        largest: std.num.clamp(p.largest, smallest, 18)
+        apart: std.num.clamp(p.apart, 1, 4)
+        loops: if p.loops.is_finite() { p.loops.clamp(0.0, 1.0) } else { 0.0 }
+        quarter: std.num.clamp(p.quarter, 1, 80)
+        along: if p.along.is_finite() { p.along.clamp(0.2, 5.0) } else { 1.0 }
+        cell: if p.cell.is_finite() { p.cell.clamp(1.0, 100.0) } else { 2.4 }
+        high: if p.high.is_finite() { p.high.clamp(2.0, 100.0) } else { 4.4 }
+        ..p
+    }
+}
+
+// Whole numbers: a / b to the nearest, and up. Both above 0.
+priv fn nearest_of(a: i32, b: i32) -> i32 { (a * 2 + b) / (b * 2) }
+priv fn up_of(a: i32, b: i32) -> i32 { (a + b - 1) / b }
+/// `hi` can come, too.
+priv fn from_to(mut r: std.rand.Rng, lo: i32, hi: i32) -> i32 { r.range_i32(lo, hi + 1) }
+
+/// A piece of ground for one room.
+@derive(Copy, Eq, Show)
+priv struct Parcel { x: i32, y: i32, w: i32, h: i32, quarter: u64 }
+/// What all cuts of the ground have in common.
+priv struct Cutting { parcels: Vec<Parcel>, quarters: u64, pitch: i32, most: i32, along: f32 }
+
+/// Cuts the ground in two again and again, not the rooms. Each cut leaves enough on both sides, and only then spends what is
+/// over on unequal sizes.
+priv fn cut(mut c: Cutting, x: i32, y: i32, w: i32, h: i32, n: i32, quarter: Option<u64>, mut r: std.rand.Rng) {
+    let quarter = quarter
+    if quarter.is_none() && n <= c.most { quarter = .Some(c.quarters) ; c.quarters += 1 }
+    if n <= 1 {
+        c.parcels.push(Parcel { x, y, w, h, quarter: quarter ?? 0 })
+        return
+    }
+    let (cols, rows) = (w / c.pitch, h / c.pitch)
+    let upright = rows == 1 || (cols > 1 && w.to_f32() / h.to_f32() * c.along > 0.55 + r.unit_f32())
+    let (length, across, along) = if upright { (w, rows, cols) } else { (h, cols, rows) }
+    let part = std.num.clamp((along.to_f32() * (0.23 + 0.54 * r.unit_f32()) + 0.5).to_i32(), 1, along - 1)
+    let m = std.num.max(1, std.num.max(n - (along - part) * across, std.num.min(n - 1, std.num.min(part * across, nearest_of(n * part, along)))))
+    let (lo, hi) = (up_of(m, across) * c.pitch, length - up_of(n - m, across) * c.pitch)
+    let some = up_of(length * 9, 100)
+    let k = std.num.max(lo, std.num.min(hi, nearest_of(length * m, n) + from_to(mut r, -some, some)))
+    if upright {
+        cut(mut c, x, y, k, h, m, quarter, mut r)
+        cut(mut c, x + k, y, w - k, h, n - m, quarter, mut r)
+    } else {
+        cut(mut c, x, y, w, k, m, quarter, mut r)
+        cut(mut c, x, y + k, w, h - k, n - m, quarter, mut r)
+    }
+}
+
+/// Where a room begins in its parcel, and how long it is.
+priv fn span(p: Plan, from: i32, long: i32, hall: bool, wide: bool, mut r: std.rand.Rng) -> (i32, i32) {
+    let cap = std.num.min(long - 4, p.largest.to_i32())
+    let low = std.num.min(cap, std.num.max(7, p.smallest.to_i32()))
+    let size = if hall { cap } else { from_to(mut r, low, if wide { cap } else { (low + cap + 1) / 2 }) }
+    let over = long - size - 4
+    let pad = std.num.min(p.apart.to_i32() - 1, over / 8)
+    (from + 2 + from_to(mut r, pad, over - pad), size)
+}
+
+/// Rooms, and which of them lie side by side.
+priv struct Rooms { all: Vec<Room>, beside: Vec<Vec<u64>> }
+
+priv fn lay_out(p: Plan, mut r: std.rand.Rng) -> Rooms {
+    // Keep the outer wall outside every parcel. Each parcel then has an unbroken strip
+    // of free cells round its room and walls. Neighbours share a side, so all strips join.
+    let (wide, deep, wanted) = (p.wide.to_i32() - 2, p.deep.to_i32() - 2, p.rooms.to_i32())
+    let pitch = std.num.clamp(p.smallest.to_i32() + 4, 11, 14)
+    while pitch > 7 && (wide / pitch) * (deep / pitch) < wanted { pitch -= 1 }
+    let c = Cutting { parcels: [], quarters: 0, pitch, most: p.quarter.to_i32(), along: p.along }
+    cut(mut c, 1, 1, wide, deep, std.num.min(wanted, (wide / pitch) * (deep / pitch)), .None, mut r)
+    // the largest of each quarter is its hall
+    let halls: Vec<Option<u64>> = std.Vec.filled(c.quarters, .None)
+    for i in 0..c.parcels.len() {
+        let q = c.parcels[i]
+        let larger = if halls[q.quarter] is .Some(k) { q.w * q.h > c.parcels[k].w * c.parcels[k].h } else { true }
+        if larger { halls[q.quarter] = .Some(i) }
+    }
+    let all: Vec<Room> = []
+    for i in 0..c.parcels.len() {
+        let q = c.parcels[i]
+        let hall = halls[q.quarter] == .Some(i)
+        let (x, w) = span(p, q.x, q.w, hall, p.along <= 1.0, mut r)
+        let (y, h) = span(p, q.y, q.h, hall, p.along >= 1.0, mut r)
+        let cut = if hall { Cut.Nothing } else { match r.below(4) { 0 => Cut.Nothing, 1 => Cut.Corner, 2 => Cut.Corners, _ => Cut.Pillars } }
+        let size = vec3(w.to_f32() * p.cell, p.high, h.to_f32() * p.cell)
+        all.push(Room { middle: cell_place(p, x + w / 2, y + h / 2), size, kind: .Fight, hard: 0.0, depth: 0, walk: 0.0, on_way: false, x, y, w, h, quarter: q.quarter, cut })
+    }
+    let beside: Vec<Vec<u64>> = []
+    for a in c.parcels {
+        let near: Vec<u64> = []
+        for j in 0..c.parcels.len() {
+            let b = c.parcels[j]
+            if ((a.x + a.w == b.x || b.x + b.w == a.x) && a.y < b.y + b.h && b.y < a.y + a.h)
+                || ((a.y + a.h == b.y || b.y + b.h == a.y) && a.x < b.x + b.w && b.x < a.x + a.w) { near.push(j) }
+        }
+        beside.push(near)
+    }
+    Rooms { all, beside }
+}
+
+priv fn Room.col(r: Room) -> i32 { r.x + r.w / 2 }
+priv fn Room.row(r: Room) -> i32 { r.y + r.h / 2 }
+/// How far apart two rooms are, going straight.
+priv fn Room.across(a: Room, b: Room) -> i32 { (a.col() - b.col()).abs() + (a.row() - b.row()).abs() }
+
+@derive(Copy, Eq, Show)
+priv struct Chord { a: u64, b: u64, worth: f32 }
+
+/// One long walk through all rooms, turning back only at an end, and then shortcuts across it. Gives the start and the ways.
+priv fn connect(p: Plan, mut rooms: Rooms, mut r: std.rand.Rng) -> (u64, Vec<(u64, u64)>) {
+    let n = rooms.all.len()
+    let start = if r.below(2) == 0 { 0 } else { n - 1 }
+    let links: Vec<(u64, u64)> = []
+    let ways: Vec<u32> = std.Vec.filled(n, 0)
+    let order: Vec<u64> = std.Vec.filled(n, 0)
+    let stack: Vec<u64> = [start]
+    while !stack.is_empty() {
+        let a = stack[stack.len() - 1]
+        let from = rooms.all[a]
+        let next: Option<u64> = .None
+        let best = std.f32.INFINITY
+        for i in rooms.beside[a] {
+            // the start is the only one that may have been met without a way yet
+            if ways[i] > 0 || i == start { continue }
+            let to = rooms.all[i]
+            let far = (to.col() - from.col()).abs().to_f32() * p.along + (to.row() - from.row()).abs().to_f32() / p.along
+            let score = far * (0.7 + 0.6 * r.unit_f32()) * (if from.quarter == to.quarter { 0.63 } else { 1.0 })
+            if score < best { best = score ; next = .Some(i) }
+        }
+        let .Some(b) = next else { stack.truncate(stack.len() - 1) ; continue }
+        links.push((a, b))
+        ways[a] += 1
+        ways[b] += 1
+        order[b] = links.len()
+        stack.push(b)
+    }
+    // a short way across a long part of the walk is worth most
+    let chords: Vec<Chord> = []
+    for a in 0..n { for b in rooms.beside[a] {
+        if b <= a || links.contains((a, b)) || links.contains((b, a)) { continue }
+        let skips = if order[a] > order[b] { order[a] - order[b] } else { order[b] - order[a] }
+        chords.push(Chord { a, b, worth: skips.to_f32() / rooms.all[a].across(rooms.all[b]).to_f32() + r.unit_f32() * 0.3 })
+    } }
+    let wanted = n - 1 + std.num.max(1, (n.to_f32() * p.loops + 0.5).to_u64())
+    while !chords.is_empty() {
+        let through = 0u32
+        for w in ways { if w > 1 { through += 1 } }
+        if links.len() >= wanted && through >= 6 && ways[start] > 1 { break }
+        let (which, best) = (0u64, -std.f32.INFINITY)
+        for i in 0..chords.len() {
+            let c = chords[i]
+            let (wa, wb) = (ways[c.a], ways[c.b])
+            let score = c.worth + (if wa == 1 { 1.0f32 } else { 0.0 }) + (if wb == 1 { 1.0f32 } else { 0.0 }) - (if wa >= 4 || wb >= 4 { 5.0f32 } else { 0.0 })
+            if score > best { best = score ; which = i }
+        }
+        let c = chords[which]
+        chords.retain { x => x != c }
+        links.push((c.a, c.b))
+        ways[c.a] += 1
+        ways[c.b] += 1
+    }
+    // rooms that one walks through stay whole enough for a fight
+    for i in 0..n { if ways[i] > 1 && rooms.all[i].cut == .Corner { rooms.all[i].cut = .Nothing } }
+    (start, links)
+}
+
+/// Whether a cell of a room is wall after all, `dx` and `dy` from its middle. The middle and both ways through it stay free.
+priv fn Room.is_cut(r: Room, dx: i32, dy: i32) -> bool {
+    let (ax, ay) = (dx.abs(), dy.abs())
+    if ax == 0 || ay == 0 || (ax <= 1 && ay <= 1) { return false }
+    match r.cut {
+        .Nothing => false
+        .Corner => dx >= 2 && dy >= 2
+        .Corners => ax >= 2 && ay >= 2
+        .Pillars => ax == 2 && ay == 2 && r.w >= 7 && r.h >= 7
+    }
+}
+
+/// The ground while it is dug: numbers of cells, row after row.
+priv struct Digging {
+    wide: i64
+    /// Its room and 1 more, or 0.
+    in_room: Vec<u32>
+    ways: Vec<bool>
+    /// The rooms with their walls, and the edge: no way goes there.
+    shut: Vec<bool>
+}
+priv fn Digging.at(g: Digging, x: i32, y: i32) -> i64 { x.to_i64() + y.to_i64() * g.wide }
+
+/// The four ways from a cell to the next: right, left, down and up in the plan.
+priv fn next_cells(wide: i64) -> [i64; 4] { [1, -1, wide, -wide] }
+
+/// Where a way leaves a room: the cell just outside the wall, and which way it goes.
+@derive(Copy, Eq, Show)
+priv struct Port { cell: i64, step: i64 }
+
+/// Prefer a new door facing the next room. Further routes can share it, even in a three-cell room.
+priv fn Digging.port(g: Digging, r: Room, to: Room) -> Port {
+    let bases = [g.at(r.x + r.w + 1, r.row()), g.at(r.x - 2, r.row()), g.at(r.col(), r.y + r.h + 1), g.at(r.col(), r.y - 2)]
+    let steps = next_cells(g.wide)
+    let best = 0u64
+    let least = std.i64.MAX
+    for k in 0..4u64 {
+        let cell = bases[k]
+        let far = (cell % g.wide - to.col().to_i64()).abs() + (cell / g.wide - to.row().to_i64()).abs()
+        let score = far + (if g.ways[(cell - steps[k]).to_u64()] { g.shut.len().to_i64() } else { 0 })
+        if score < least { least = score ; best = k }
+    }
+    Port { cell: bases[best], step: steps[best] }
+}
+
+/// A way with one corner, if nothing is in it.
+priv fn Digging.elbow(g: Digging, from: i64, to: i64, level_first: bool) -> Option<Vec<i64>> {
+    let line: Vec<i64> = [from]
+    let at = from
+    for level in [level_first, !level_first] {
+        let by = if level { to % g.wide - at % g.wide } else { to / g.wide - at / g.wide }
+        let step = (if by < 0 { -1i64 } else { 1 }) * (if level { 1i64 } else { g.wide })
+        for _ in 0..by.abs() {
+            at += step
+            if g.shut[at.to_u64()] { return .None }
+            line.push(at)
+        }
+    }
+    .Some(line)
+}
+/// The shortest way round whatever is in it.
+priv fn Digging.round(g: Digging, from: i64, to: i64) -> Vec<i64> {
+    let before: Vec<i64> = std.Vec.filled(g.shut.len(), -1)
+    let queue: Vec<i64> = [from]
+    before[from.to_u64()] = from
+    let head = 0u64
+    while before[to.to_u64()] < 0 {
+        let at = queue[head]
+        head += 1
+        for step in next_cells(g.wide) {
+            let next = at + step
+            if g.shut[next.to_u64()] || before[next.to_u64()] >= 0 { continue }
+            before[next.to_u64()] = at
+            queue.push(next)
+        }
+    }
+    let line: Vec<i64> = [to]
+    let at = to
+    while at != from { at = before[at.to_u64()] ; line.push(at) }
+    line.reverse()
+    line
+}
+
+priv fn dig(p: Plan, move rooms: Rooms, links: [(u64, u64)], start: u64) -> Dungeon {
+    let area = p.wide.to_u64() * p.deep.to_u64()
+    let g = Digging { wide: p.wide.to_i64(), in_room: std.Vec.filled(area, 0), ways: std.Vec.filled(area, false), shut: std.Vec.filled(area, false) }
+    for x in 0..p.wide.to_i32() { for y in [0i32, p.deep.to_i32() - 1] { let i = g.at(x, y).to_u64() ; g.shut[i] = true } }
+    for y in 0..p.deep.to_i32() { for x in [0i32, p.wide.to_i32() - 1] { let i = g.at(x, y).to_u64() ; g.shut[i] = true } }
+    for i in 0..rooms.all.len() {
+        let r = rooms.all[i]
+        for y in r.y - 1..r.y + r.h + 1 { for x in r.x - 1..r.x + r.w + 1 {
+            let c = g.at(x, y).to_u64()
+            g.shut[c] = true
+            let inside = x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
+            if inside && !r.is_cut(x - r.col(), y - r.row()) { g.in_room[c] = i.to_u32() + 1 }
+        } }
+    }
+
+    let done: Vec<Link> = []
+    let doors: Vec<Door> = []
+    for (a, b) in links {
+        let (ra, rb) = (rooms.all[a], rooms.all[b])
+        let (out, into) = (g.port(ra, rb), g.port(rb, ra))
+        let line = g.elbow(out.cell, into.cell, true) ?? g.elbow(out.cell, into.cell, false) ?? g.round(out.cell, into.cell)
+        for (room, port, other) in [(a, out, b), (b, into, a)] {
+            let sill = port.cell - port.step
+            let at = number_place(p, sill)
+            if (doors.find_index { door => door.room == room && door.at == at }) is .Some(i) {
+                doors[i].to.push(other)
+                continue
+            }
+            let step = port.step
+            let way = if step == 1 { RIGHT } else if step == -1 { RIGHT.times(-1.0) } else if step > 0 { AHEAD.times(-1.0) } else { AHEAD }
+            let side = if way.x != 0.0 { g.wide } else { 1i64 }
+            g.ways[sill.to_u64()] = true
+            if p.broad {
+                g.ways[(sill - side).to_u64()] = true
+                g.ways[(sill + side).to_u64()] = true
+            }
+            let wide = if p.broad { p.cell * 3.0 } else { p.cell }
+            doors.push(Door { room, to: [other], at, way, wide, high: p.high })
+        }
+        for c in line {
+            g.ways[c.to_u64()] = true
+            // a bend may be wider along a room, but it never cuts into its wall
+            if p.broad { for step in next_cells(g.wide) { let q = (c + step).to_u64() ; if !g.shut[q] { g.ways[q] = true } } }
+        }
+        // connect lays down a spanning tree first, then the shortcuts.
+        let loops = done.len() >= rooms.all.len() - 1
+        done.push(Link { from: a, to: b, loops })
+    }
+
+    let open: Vec<bool> = [g.ways[i] || g.in_room[i] > 0 for i in 0..area]
+    // how far every place is from the start
+    let from = g.at(rooms.all[start].col(), rooms.all[start].row())
+    let steps: Vec<i32> = std.Vec.filled(area, -1)
+    steps[from.to_u64()] = 0
+    let queue: Vec<i64> = [from]
+    let head = 0u64
+    while head < queue.len() {
+        let at = queue[head]
+        head += 1
+        for step in next_cells(g.wide) {
+            let next = (at + step).to_u64()
+            if !open[next] || steps[next] >= 0 { continue }
+            steps[next] = steps[at.to_u64()] + 1
+            queue.push(at + step)
+        }
+    }
+    let goal = start
+    let farthest = -1i32
+    for i in 0..rooms.all.len() {
+        let s = steps[g.at(rooms.all[i].col(), rooms.all[i].row()).to_u64()]
+        rooms.all[i].walk = s.to_f32() * p.cell
+        if s > farthest { farthest = s ; goal = i }
+    }
+    give_kinds(mut rooms.all, done, start, goal)
+    Dungeon { plan: p, rooms: rooms.all, doors, links: done, start, goal, in_room: g.in_room, open }
+}
+
+/// Fights that get harder in waves of three doors, treasure at the ends, four keys far apart, and calm after an arena.
+priv fn give_kinds(mut rooms: Vec<Room>, links: [Link], start: u64, goal: u64) {
+    let n = rooms.len()
+    let beside: Vec<Vec<u64>> = [[] for _ in 0..n]
+    for l in links { beside[l.from].push(l.to) ; beside[l.to].push(l.from) }
+    let parent: Vec<Option<u64>> = std.Vec.filled(n, .None)
+    let met: Vec<bool> = std.Vec.filled(n, false)
+    met[start] = true
+    let queue: Vec<u64> = [start]
+    let head = 0u64
+    while head < queue.len() {
+        let a = queue[head]
+        head += 1
+        for b in beside[a] {
+            if met[b] { continue }
+            met[b] = true
+            parent[b] = .Some(a)
+            rooms[b].depth = rooms[a].depth + 1
+            queue.push(b)
+        }
+    }
+    let path: Vec<u64> = [goal]
+    while parent[path[path.len() - 1]] is .Some(a) { path.push(a) }
+    path.reverse()
+    for i in path { rooms[i].on_way = true }
+    for i in 0..n {
+        let r = rooms[i]
+        let third = r.depth % 3
+        let kind = if i == start { RoomKind.Start } else if i == goal { RoomKind.Goal } else if beside[i].len() == 1 { RoomKind.Treasure }
+            else if third == 2 && std.num.min(r.w, r.h) >= 6 { RoomKind.Arena } else { RoomKind.Fight }
+        rooms[i].kind = kind
+        rooms[i].hard = if kind == .Start { 0.0 } else if kind == .Treasure { 0.15 } else if third == 2 { 1.0 } else if third == 0 { 0.2 } else { 0.6 }
+    }
+    if n >= 6 {
+        let left: Vec<u64> = [i for i in 0..n if i != start && i != goal]
+        // one hall for a great fight is kept before the keys are given out
+        if left.len() > 4 {
+            let halls: Vec<u64> = [i for i in left if beside[i].len() >= 2 && std.num.min(rooms[i].w, rooms[i].h) >= 6]
+            let hall = halls.find_index { i => rooms[i].kind == .Arena } ?? halls.find_index { i => !rooms[i].on_way } ?? (if halls.is_empty() { 0 } else { halls.len() - 1 })
+            if !halls.is_empty() {
+                let h = halls[hall]
+                left.retain { i => i != h }
+                rooms[h].kind = .Arena
+                rooms[h].hard = 1.0
+            }
+        }
+        let (most_x, most_y) = (1i32, 1i32)
+        for r in rooms { most_x = std.num.max(most_x, r.col()) ; most_y = std.num.max(most_y, r.row()) }
+        for (x, y) in [(0i32, 0i32), (most_x, most_y), (most_x, 0), (0, most_y)] {
+            let chosen: Option<u64> = .None
+            let least = std.f32.INFINITY
+            for i in left {
+                let r = rooms[i]
+                let (dx, dy) = ((r.col() - x).to_f32() / most_x.to_f32(), (r.row() - y).to_f32() / most_y.to_f32())
+                let cost = dx * dx + dy * dy + (if beside[i].len() < 2 { 10.0f32 } else { 0.0 }) + (if r.kind == .Arena { 0.12f32 } else { 0.0 })
+                if cost < least { least = cost ; chosen = .Some(i) }
+            }
+            if chosen is .Some(i) { left.retain { k => k != i } ; rooms[i].kind = .Key }
+        }
+    }
+    let before: Option<RoomKind> = .None
+    for i in path {
+        let r = rooms[i]
+        let after_arena = before == .Some(.Arena) && (r.kind == .Fight || r.kind == .Arena)
+        if after_arena || (r.kind == .Fight && r.depth % 3 == 0 && before == .Some(.Key)) {
+            rooms[i].kind = .Rest
+            rooms[i].hard = r.hard.min(0.2)
+        }
+        before = .Some(rooms[i].kind)
+    }
+}
+
+/// The middle of a cell, on the floor.
+priv fn cell_place(p: Plan, x: i32, y: i32) -> Vec3 {
+    vec3((x.to_f32() - (p.wide - 1).to_f32() * 0.5) * p.cell, 0.0, (y.to_f32() - (p.deep - 1).to_f32() * 0.5) * p.cell)
+}
+priv fn number_place(p: Plan, cell: i64) -> Vec3 { cell_place(p, (cell % p.wide.to_i64()).to_i32(), (cell / p.wide.to_i64()).to_i32()) }
+/// The cell that a place is in.
+priv fn dungeon_cell(d: Dungeon, at: Vec3) -> Option<u64> {
+    let (x, y) = ((at.x / d.plan.cell + d.plan.wide.to_f32() * 0.5).floor(), (at.z / d.plan.cell + d.plan.deep.to_f32() * 0.5).floor())
+    if !(x >= 0.0 && y >= 0.0 && x < d.plan.wide.to_f32() && y < d.plan.deep.to_f32()) { return .None }
+    .Some(x.to_u64() + y.to_u64() * d.plan.wide.to_u64())
+}
+/// Whether there is floor and no wall, seen from above.
+pub fn Dungeon.is_open(d: Dungeon, at: Vec3) -> bool { if dungeon_cell(d, at) is .Some(c) { d.open[c] } else { false } }
+/// Which room a place is in. None in a corridor, in a doorway and in a wall.
+pub fn Dungeon.room_at(d: Dungeon, at: Vec3) -> Option<u64> {
+    let .Some(c) = dungeon_cell(d, at) else { return .None }
+    if d.in_room[c] > 0 { .Some(d.in_room[c].to_u64() - 1) } else { .None }
+}
+
+/// Places on the floor of a room for whoever waits there or lies there: in the middle of their cells, not in a doorway and
+/// not in the room's middle, and not side by side as long as there is room. Fewer, if there is no more place. Another seed
+/// gives others.
+pub fn Dungeon.places(d: Dungeon, r: Room, many: u64, seed: u64) -> Vec<Vec3> {
+    let free: Vec<(i32, i32)> = []
+    for y in r.y..r.y + r.h { for x in r.x..r.x + r.w {
+        if r.is_cut(x - r.col(), y - r.row()) || (x == r.col() && y == r.row()) { continue }
+        let at = cell_place(d.plan, x, y)
+        let doorway = d.doors.any { o => at.plus(o.way.times(d.plan.cell)).minus(o.at).length() < o.wide * 0.5 }
+        if !doorway { free.push((x, y)) }
+    } }
+    let dice = dice(seed, "places ${r.x} ${r.y}")
+    dice.shuffle(mut free)
+    let taken: Vec<(i32, i32)> = []
+    for apart in [2i32, 1] {
+        for (x, y) in free {
+            if taken.len() >= many { break }
+            if !(taken.any { t => std.num.max((t.0 - x).abs(), (t.1 - y).abs()) < apart }) { taken.push((x, y)) }
+        }
+    }
+    [cell_place(d.plan, t.0, t.1) for t in taken]
+}
+
+/// The floor, the ceiling if the plan has one, and then the walls: all of it stands still, and no two blocks overlap.
+pub fn Dungeon.solids(d: Dungeon) -> Vec<Solid> {
+    let p = d.plan
+    let (wide, deep) = (p.wide.to_u64(), p.deep.to_u64())
+    let floor = block(vec3(0.0, -0.5, 0.0), vec3(p.wide.to_f32() * p.cell, 1.0, p.deep.to_f32() * p.cell))
+    let out: Vec<Solid> = [floor]
+    if p.roof { out.push(floor.moved_to(vec3(0.0, p.high + 0.5, 0.0))) }
+    // only what one can touch or see has to be there; the earth behind it may be used to make a block larger
+    let needed: Vec<bool> = std.Vec.filled(wide * deep, false)
+    let free: Vec<bool> = [!o for o in d.open]
+    for y in 1..deep - 1 { for x in 1..wide - 1 {
+        if !d.open[y * wide + x] { continue }
+        for near in y - 1..y + 2 { for beside in x - 1..x + 2 { let c = near * wide + beside ; if !d.open[c] { needed[c] = true } } }
+    } }
+    for y in 0..deep { for x in 0..wide {
+        if !needed[y * wide + x] { continue }
+        // of all blocks that begin here the one that does most
+        let (best, across, down) = (0u64, 1u64, 1u64)
+        let sums: Vec<u64> = std.Vec.filled(wide - x, 0)
+        let most = wide - x
+        for h in 1..deep - y + 1 {
+            let (w, sum, end) = (0u64, 0u64, 0u64)
+            while w < most && free[(y + h - 1) * wide + x + w] {
+                if needed[(y + h - 1) * wide + x + w] { sums[w] += 1 }
+                sum += sums[w]
+                w += 1
+                if sums[w - 1] > 0 { end = w }
+            }
+            if w == 0 { break }
+            most = w
+            if sum > best { best = sum ; across = end ; down = h }
+        }
+        for j in y..y + down { for i in x..x + across { free[j * wide + i] = false ; needed[j * wide + i] = false } }
+        let (a, b) = (cell_place(p, x.to_i32(), y.to_i32()), cell_place(p, (x + across - 1).to_i32(), (y + down - 1).to_i32()))
+        out.push(block(a.mix(b, 0.5).plus(UP.times(p.high * 0.5)), vec3(across.to_f32() * p.cell, p.high, down.to_f32() * p.cell)))
+    } }
+    out
+}

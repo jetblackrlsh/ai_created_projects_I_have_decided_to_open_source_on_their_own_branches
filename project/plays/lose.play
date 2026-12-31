@@ -1,0 +1,14 @@
+hold arcade 1
+wait 12
+hold begin 1
+wait 460
+expect state = lost
+expect hp = 0
+expect reel = 0
+hold retry 1
+expect state = playing
+expect hp = 5
+hold left+dash 1
+expect sound.dash >= 1
+hold title 1
+expect state = menu

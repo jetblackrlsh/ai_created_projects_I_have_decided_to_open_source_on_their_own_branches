@@ -1,0 +1,191 @@
+[
+  {
+    "src": "Nightshift.mp4",
+    "out": "chapter0.mp4",
+    "start": 0,
+    "end": 622,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "25.916667",
+          "nb_frames": "622"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "25.916000",
+          "nb_frames": "1216"
+        }
+      ],
+      "format": {
+        "duration": "25.916667"
+      }
+    }
+  },
+  {
+    "src": "Nightshift.mp4",
+    "out": "chapter1.mp4",
+    "start": 622,
+    "end": 3125,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "104.291667",
+          "nb_frames": "2503"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "104.291000",
+          "nb_frames": "4890"
+        }
+      ],
+      "format": {
+        "duration": "104.291667"
+      }
+    }
+  },
+  {
+    "src": "Nightshift.mp4",
+    "out": "chapter2.mp4",
+    "start": 3125,
+    "end": 4154,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "42.875000",
+          "nb_frames": "1029"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "42.875000",
+          "nb_frames": "2011"
+        }
+      ],
+      "format": {
+        "duration": "42.875000"
+      }
+    }
+  },
+  {
+    "src": "Nightshift.mp4",
+    "out": "chapter3.mp4",
+    "start": 4154,
+    "end": 5204,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "43.750000",
+          "nb_frames": "1050"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "43.750000",
+          "nb_frames": "2052"
+        }
+      ],
+      "format": {
+        "duration": "43.750000"
+      }
+    }
+  },
+  {
+    "src": "Nightshift.mp4",
+    "out": "chapter4.mp4",
+    "start": 5204,
+    "end": 6962,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "73.250000",
+          "nb_frames": "1758"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "73.250000",
+          "nb_frames": "3435"
+        }
+      ],
+      "format": {
+        "duration": "73.250000"
+      }
+    }
+  },
+  {
+    "src": "Nightshift.mp4",
+    "out": "chapter5.mp4",
+    "start": 6962,
+    "end": 8172,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "50.416667",
+          "nb_frames": "1210"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "50.416000",
+          "nb_frames": "2365"
+        }
+      ],
+      "format": {
+        "duration": "50.416667"
+      }
+    }
+  },
+  {
+    "src": "Nightshift.mp4",
+    "out": "chapter6.mp4",
+    "start": 8172,
+    "end": 8601,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "17.875000",
+          "nb_frames": "429"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "17.875000",
+          "nb_frames": "839"
+        }
+      ],
+      "format": {
+        "duration": "17.875000"
+      }
+    }
+  }
+]

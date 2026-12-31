@@ -1,0 +1,14 @@
+namespace game
+test "warning ends at lane edge" {
+ let g=Play {pos:v(0.0,0.0,1.11)}
+ assert danger(g)==true
+ g.pos.z=1.13
+ assert danger(g)==false
+}
+test "rescue retry" {
+ let g=Play {stage:5,hp:0,bank:610,points:900}
+ reset(mut g)
+ assert g.hp==5
+ assert g.points==610
+ assert g.stage==5
+}

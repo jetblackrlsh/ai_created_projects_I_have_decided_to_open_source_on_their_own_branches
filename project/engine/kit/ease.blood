@@ -1,0 +1,67 @@
+/// Easing curves and shortest-arc turn interpolation, for use with `Vec3.mix`, `Camera.mix` and `Color.mix`.
+///
+///     let k = kit.Ease.Out.at(0.5)
+///     let at = start.mix(goal, kit.Ease.Smooth.at(part))
+///     let eye = a.mix(b, kit.Ease.InOut.at(part))
+///     let turned = t0.mix(t1, kit.Ease.Smooth.at(part))
+namespace kit
+
+/// How a number from 0 to 1 is shaped.
+@derive(Copy, Eq, Show)
+pub enum Ease {
+    /// Straight line.
+    Linear
+    /// Soft start and soft stop, as `kit.soft`.
+    Smooth
+    /// Cubic ease-in: slow start, fast finish (`k^3`).
+    In
+    /// Cubic ease-out: fast start, soft landing (`1 - (1 - k)^3`).
+    Out
+    /// Cubic ease-in-out: slow at both ends, quick through the middle.
+    InOut
+}
+
+/// Shapes `t` (clamped to 0..1) by the curve. Non-finite inputs stay non-finite.
+pub fn Ease.at(e: Ease, t: f32) -> f32 {
+    if !t.is_finite() { return t }
+    let k = t.clamp(0.0, 1.0)
+    match e {
+        .Linear => k
+        .Smooth => soft(0.0, 1.0, k)
+        .In => k * k * k
+        .Out => { let r = 1.0 - k ; 1.0 - r * r * r }
+        .InOut => if k < 0.5 { 4.0 * k * k * k } else { let r = -2.0 * k + 2.0 ; 1.0 - r * r * r * 0.5 }
+    }
+}
+
+/// 0 at `from`, 1 at `to`, shaped by the curve. Returns 1 when `from == to` and `x >= to`.
+pub fn Ease.span(e: Ease, from: f32, to: f32, x: f32) -> f32 {
+    if !(from.is_finite() && to.is_finite() && x.is_finite()) { return std.f32.NAN }
+    if from == to { return if x >= to { 1.0 } else { 0.0 } }
+    e.at((x - from) / (to - from))
+}
+
+/// Shortest-arc spherical interpolation between two turns (`0` is `a`, `1` is `b`).
+pub fn Turn.mix(a: Turn, b: Turn, k: f32) -> Turn {
+    if !k.is_finite() { return Turn { x: k, y: k, z: k, w: k } }
+    let d = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w
+    let bb = if d < 0.0 { d = -d ; Turn { x: -b.x, y: -b.y, z: -b.z, w: -b.w } } else { b }
+    if d > 0.9995 {
+        return Turn {
+            x: a.x + (bb.x - a.x) * k
+            y: a.y + (bb.y - a.y) * k
+            z: a.z + (bb.z - a.z) * k
+            w: a.w + (bb.w - a.w) * k
+        }.tidy()
+    }
+    let th = std.f32.acos(d.clamp(-1.0, 1.0))
+    let s = th.sin()
+    let w1 = ((1.0 - k) * th).sin() / s
+    let w2 = (k * th).sin() / s
+    Turn {
+        x: a.x * w1 + bb.x * w2
+        y: a.y * w1 + bb.y * w2
+        z: a.z * w1 + bb.z * w2
+        w: a.w * w1 + bb.w * w2
+    }
+}

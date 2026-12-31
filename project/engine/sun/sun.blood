@@ -1,0 +1,183 @@
+/// A sun for your painter. It makes and keeps its own objects on the card, and everything it gives your shaders is in group 1.
+///
+///     let s = sun.Sun.new(900, .Medium, mut c)                 // sun.OBJECTS object numbers from 900 on are its own
+///     // your pipelines: layouts [yours, s.layout()], and for the shadow pass [yours, s.cast_layout()]
+///     // each picture:
+///     for t in s.step(day, eye, ahead, seconds, number, version, mut c) {
+///         s.begin(t, mut c)                                     // a pass into a shadow map (timer 1), with group 1 set
+///         // your group 0, your shadow pipeline, everything that throws a shadow
+///         c.end_pass()
+///     }
+///     // in the pass with the light: c.use_group(1, s.group())
+///     // at the end, or to go on with another level: s.free(mut c)
+///
+/// The shadow pipeline has no colours, compares `.Less`, writes depth, has a depth bias of 2 and draws both sides. Its shader is
+/// `sun.CAST_WGSL` and your vertex shader, which gives `shadow_place(rel)` as the position. `rel` is always the place in the
+/// world minus the camera's, in metres.
+///
+/// A shader that is lit is `sun.WGSL` and, for example:
+///
+///     @fragment fn fs(p: Point) -> @location(0) vec4f {
+///       let n = normalize(p.normal);
+///       let view = normalize(-p.rel);
+///       let s = Surface(p.color.rgb, 0.6, 0.0, n, 1.0, 0.0);    // colour, rough, metal, normal, sky it sees, softness (snow)
+///       let lit = sun.sun_light.rgb * sun_shadow(p.rel, n, p.clip.xy);    // clip: @builtin(position)
+///       let c = direct_light(s, view, sun.to_sun.xyz, lit) + ambient_light(s, view);    // direct_light for lamps too
+///       return vec4f(add_fog(c, p.rel), 1.0);                   // linear, may be above 1: a tone curve comes after it
+///     }
+///
+/// and the sky is `sky_light(way)`.
+namespace sun
+
+@derive(Copy, Eq, Show)
+pub enum Level { Low, Medium, High }
+
+/// The light of one moment. All colours are linear; 1 is the screen's white before your tone curve.
+@derive(Copy)
+pub struct Day {
+    /// Towards the sun, any length: not the way its light goes. It may be below, in space there is no ground.
+    pub to_sun: render.Vec3
+    pub light: render.Vec3 = render.Vec3 { x: 1.0, y: 0.92, z: 0.8 }
+    /// Straight up, and at the horizon.
+    pub sky: render.Vec3 = render.Vec3 { x: 0.08, y: 0.2, z: 0.45 }
+    pub horizon: render.Vec3 = render.Vec3 { x: 0.5, y: 0.63, z: 0.74 }
+    /// How much of the light comes from everywhere, 0 to 1: little in space, more under clouds.
+    pub shade: f32 = 0.45
+    /// So far one sees, metres: a twentieth of a colour is left there, and nearly half of it at half the way. 0: for ever.
+    pub haze: f32 = 0.0
+}
+
+pub struct Sun {
+    /// As they were made. Others need another `Sun`.
+    priv maps: Maps
+    /// How many looks into a shadow map a pixel takes: soft edges need them.
+    pub samples: u32
+    /// Soft edges have a fine grain. It stands still, or it would flicker. Only for a painter that averages many pictures: true gives it
+    /// another grain in each.
+    pub averaged: bool = false
+    priv first: u32
+    priv shades: Shades
+}
+
+/// So many object numbers it keeps for itself.
+pub const OBJECTS: u32 = 32
+priv const SLOTS: u32 = 8
+priv const SUN_BYTES: u64 = 736
+
+/// For small worlds. A map draws everything in every picture; `reach` is half its side in metres, from the camera on.
+pub fn Maps.of(l: Level) -> Maps {
+    match l {
+        .Low => Maps { count: 1, pixels: 1024, reach: [26.0, 0.0, 0.0, 0.0] }
+        .Medium => Maps { count: 2, pixels: 1536, reach: [12.0, 60.0, 0.0, 0.0] }
+        .High => Maps { count: 3, pixels: 2048, reach: [9.0, 38.0, 160.0, 0.0] }
+    }
+}
+
+pub fn Sun.new(first: u32, level: Level, mut c: render.Commands) -> Sun { Sun.with(first, Maps.of(level), match level { .Low => 4, .Medium => 8, .High => 12 }, mut c) }
+
+/// With maps of your own: a small arena is sharpest with a single one of its size. `count` 0: no shadows.
+pub fn Sun.with(first: u32, wanted: Maps, samples: u32, mut c: render.Commands) -> Sun {
+    let maps = wanted.mended()
+    let s = Sun { maps, samples, first, shades: Shades {} }
+    c.buffer(s.uniform(), SUN_BYTES, render.UNIFORM)
+    // an array texture needs two layers to count as one
+    c.texture(first + 1, maps.pixels, maps.pixels, std.num.max(shade_layers(maps.count), 2).to_u32(), 1, .Depth32, render.TARGET | render.SAMPLED)
+    c.sampler(first + 2, true, false, .Some(.Less), 1)
+    c.layout(s.layout(), [.Uniform, .DepthArray, .CompareSampler])
+    c.group(s.group(), s.layout(), [(.Uniform, s.uniform()), (.DepthArray, first + 1), (.CompareSampler, first + 2)])
+    c.layout(s.cast_layout(), [.Uniform, .Uniform])
+    for i in 0..SLOTS {
+        let b = std.bytes.Bytes.with_capacity(16)
+        for _ in 0..4 { b.push_u32_le(i) }
+        c.buffer(first + 6 + i, 16, render.UNIFORM)
+        c.write_buffer(first + 6 + i, 0, b.view_of())
+        c.group(first + 6 + SLOTS + i, s.cast_layout(), [(.Uniform, s.uniform()), (.Uniform, first + 6 + i)])
+    }
+    s
+}
+/// How far each map reaches from now on, metres, as in `Maps.reach`. Textures, layouts and groups stay as they are, so pipelines made with
+/// them go on. The next `step` draws every map whole. Change it in steps, at a cut or when the camera goes to another distance: a reach
+/// that changes in every picture makes the edges of shadows crawl.
+pub fn Sun.reach_to(mut s: Sun, reach: [f32; 4]) {
+    let wanted = s.maps
+    wanted.reach = reach
+    let m = wanted.mended()
+    let same = true
+    for i in 0..m.count { if m.reach[i] != s.maps.reach[i] { same = false } }
+    if same { return }
+    s.maps = m
+    s.shades = Shades {}
+}
+/// How far each map reaches now.
+pub fn Sun.reach(s: Sun) -> [f32; 4] { s.maps.reach }
+
+/// Frees everything it made. Free your groups with it before, and don't use it afterwards.
+pub fn Sun.free(s: Sun, mut c: render.Commands) {
+    for i in 0..SLOTS { c.free(s.first + 6 + SLOTS + i) }
+    c.free(s.group())
+    for i in [s.layout(), s.cast_layout(), s.first + 1, s.first + 2, s.uniform()] { c.free(i) }
+    for i in 0..SLOTS { c.free(s.first + 6 + i) }
+}
+priv fn Sun.uniform(s: Sun) -> u32 { s.first }
+/// For your pipelines, as their group 1: where light is needed, and in the shadow pass.
+pub fn Sun.layout(s: Sun) -> u32 { s.first + 3 }
+pub fn Sun.group(s: Sun) -> u32 { s.first + 4 }
+pub fn Sun.cast_layout(s: Sun) -> u32 { s.first + 5 }
+
+/// The light of this picture, and what of the shadow maps has to be drawn now. `eye` and `ahead`, any length, are the camera's, `number` counts
+/// pictures, `version` is another one when something that stands still has changed.
+pub fn Sun.step(mut s: Sun, day: Day, eye: render.Vec3, ahead: render.Vec3, seconds: f32, number: u32, version: u32, mut c: render.Commands) -> Vec<Throw> {
+    let to_sun = aside(metre(day.to_sun, render.vec3(0.0, 1.0, 0.0)))
+    let dark = day.light.x + day.light.y + day.light.z <= 0.0 || day.share() >= 1.0
+    if dark { s.shades = Shades {} }
+    let throws = if dark { [] } else { s.shades.step(to_sun, eye, metre(ahead, render.vec3(0.0, 0.0, -1.0)), s.maps, number, version) }
+    let b = std.bytes.Bytes.with_capacity(SUN_BYTES)
+    day.put(to_sun, eye, seconds, mut b)
+    render.push4(mut b, render.vec3(s.shades.maps.len().to_f32(), std.num.clamp(s.samples, 1, 64).to_f32(), if s.averaged { (number % 4096).to_f32() } else { 0.0 }), 0.0)
+    let coming = s.shades.on_the_way()
+    for i in 0..8u64 {
+        if i < s.shades.maps.len() { s.shades.maps[i].put(eye, s.shades.layers[i], mut b) } else if i > 4 && coming[i - 5].is_some() {
+            if coming[i - 5] is .Some(k) { k.put(eye, 0, mut b) }
+        } else { for _ in 0..16 { b.push_u32_le(0) } }
+    }
+    c.write_buffer(s.uniform(), 0, b.view_of())
+    throws
+}
+
+/// Begins the pass for one of them. Draw into it, then end it.
+pub fn Sun.begin(s: Sun, t: Throw, mut c: render.Commands) {
+    c.pass(1, [], .Some(render.DepthTarget { texture: s.first + 1, layer: t.layer, clear: if t.is_first() { .Some(1.0) } else { .None } }))
+    c.use_group(1, s.first + 6 + SLOTS + t.slot.to_u32())
+}
+
+priv const WHITE: render.Vec3 = render.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+priv fn mixed(a: render.Vec3, b: render.Vec3, k: f32) -> render.Vec3 { a.scale(1.0 - k).add(b.scale(k)) }
+
+priv fn Day.share(d: Day) -> f32 { if d.shade == d.shade { std.f32.clamp(d.shade, 0.0, 1.0) } else { 0.0 } }
+/// All of `struct Sun` that comes before `maps`.
+priv fn Day.put(d: Day, to_sun: render.Vec3, eye: render.Vec3, seconds: f32, mut b: std.bytes.Bytes) {
+    let shade = d.share()
+    // a clear day: the sun gives a quarter more than white, and what is in its shadow still has the sky
+    let light = d.light.scale(3.1415927 * 1.25 * (1.0 - shade))
+    let up = mixed(d.sky, WHITE, 0.6).scale(shade)
+    let down = d.horizon.scale(0.55 * shade)
+    let side = mixed(up, down, 0.5)
+    render.push4(mut b, to_sun, 0.0)
+    render.push4(mut b, light, 0.0)
+    for a in [up, down, side.scale(1.15), side.scale(0.85), side] { render.push4(mut b, a, 0.0) }
+    // no haze by height, and no mist: those are there for who writes this struct alone
+    render.push4(mut b, render.vec3(0.0, 100000.0, 0.0), 1.0)
+    render.push4(mut b, d.horizon, 0.0)
+    render.push4(mut b, mixed(d.horizon, d.light, 0.35 * (1.0 - shade)), 5.5)
+    render.push4(mut b, d.sky, 0.0)
+    render.push4(mut b, eye, seconds)
+    render.push4(mut b, render.vec3(0.0, eye.y, if d.haze > 0.0 { 1.7320508 / std.f32.max(d.haze, 0.01) } else { 0.0 }), 0.0)
+}
+
+/// Straight up and down there is no way to the side, which shadow maps and the light from everywhere need: a hair aside there is.
+fn aside(v: render.Vec3) -> render.Vec3 { if v.x.abs() + v.z.abs() < 0.001 { render.vec3(0.001, if v.y < 0.0 { -1.0 } else { 1.0 }, 0.0).unit() } else { v } }
+/// One metre long, or `other` where there is no way at all.
+priv fn metre(v: render.Vec3, other: render.Vec3) -> render.Vec3 {
+    let long = v.dot(v).sqrt()
+    if long > 0.000001 && long < 1000000.0 { v.scale(1.0 / long) } else { other }
+}

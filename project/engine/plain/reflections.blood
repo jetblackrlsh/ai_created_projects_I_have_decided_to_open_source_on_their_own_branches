@@ -1,0 +1,107 @@
+/// Pictures of all round a place, which mirrors show in place of the sky (`.reflection(..)` and `p.reflect`). around.wgsl reads the one
+/// that a picture chooses while it draws what a mirror sees; everything after that, the blur for what is rough too, stays as it was.
+namespace plain
+
+priv const REFLECT_LAYOUT: u32 = 200
+/// How much of it, how bright, how turned, how sharp it is read, and its top/bottom edge.
+priv const REFLECT: u32 = 201
+/// One black pixel for a picture without one.
+priv const NO_REFLECTION: u32 = 202
+/// The group for none, then one for each of the game's.
+priv const REFLECT_GROUPS: u32 = 210
+priv const MOST_REFLECTIONS: u64 = 8
+/// No side larger: what a mirror sees is 128 pixels at most, and smooth metal shows nothing finer.
+priv const REFLECT_SIDE: u32 = 1024
+
+struct Reflections {
+    /// The game's files, in their order.
+    files: Vec<str> = []
+    /// Each on the card once it has come: its texture, width, height, and number of mip levels.
+    pictures: Vec<Option<(u32, u32, u32, u32)>> = []
+    /// The ticket that each one waits for.
+    tickets: Vec<(u64, u64)> = []
+}
+
+/// What never changes, at the opening.
+fn Painter.prepare_reflections(mut p: Painter) {
+    p.out.layout(REFLECT_LAYOUT, [.Uniform, .Texture, .Sampler])
+    p.out.buffer(REFLECT, 32, render.UNIFORM)
+    p.out.texture(NO_REFLECTION, 1, 1, 1, 1, .Rgba8, render.SAMPLED)
+    p.out.write_texture(NO_REFLECTION, 0, 0, 1, 1, 4, [0u8, 0, 0, 255])
+    p.out.group(REFLECT_GROUPS, REFLECT_LAYOUT, [(.Uniform, REFLECT), (.Texture, NO_REFLECTION), (.Sampler, REPEAT)])
+}
+/// The game's files. More than there is room for are told of.
+fn Painter.reflections_are(mut p: Painter, files: [str]) {
+    if files.len() > MOST_REFLECTIONS { p.says("`about` names ${files.len()} pictures with `.reflection(..)`, and a game can have $MOST_REFLECTIONS. Use the same one for rooms that look alike.") }
+    p.reflections.files = [f.clone() for f in files[0..std.num.min(files.len(), MOST_REFLECTIONS)]]
+    p.reflections.pictures = [Option<(u32, u32, u32, u32)>.None for _ in p.reflections.files]
+}
+/// Its file has come, or won't. `asker`: its number among all files.
+fn Painter.reflection_came(mut p: Painter, k: u64, ok: bool, bytes: [u8], asker: u64) {
+    if k >= p.reflections.files.len() { return }
+    let name = p.reflections.files[k].clone()
+    if !ok { p.says("The picture assets/$name, named with `.reflection(..)` in `about`, didn't come. Put the file there, or take it out.") ; return }
+    let ticket = p.tickets.len()
+    p.tickets.push([])
+    p.asked.push(asker)
+    p.reflections.tickets.push((ticket, k))
+    p.jobs.push(texture.job(ticket.to_u32(), bytes, .Color, REFLECT_SIDE))
+}
+/// Whether this decoded picture is one of them; then it is dealt with.
+fn Painter.reflection_picture(mut p: Painter, head: texture.Info, result: [u8], whole: bool) -> bool {
+    let mine: Option<u64> = .None
+    for (ticket, k) in p.reflections.tickets { if ticket == head.ticket.to_u64() { mine = .Some(k) } }
+    let .Some(k) = mine else { return false }
+    let name = p.reflections.files[k].clone()
+    if !whole { p.says("The picture assets/$name, named with `.reflection(..)`, can't be used. It has to be a PNG or a JPEG of at most 8192 by 8192.") ; return true }
+    // texture.job halves odd heights down (e.g. 2500x1250 -> 1250x625 -> 625x312), so allow the one lost row
+    if head.height == 0 || head.width / 2 != head.height { p.says("The picture assets/$name, named with `.reflection(..)`, is ${head.width} by ${head.height} pixels. It has to be twice as wide as it is high, as a camera that sees all round makes it.") ; return true }
+    let id = p.next
+    p.next += 1
+    let levels = head.levels.len().to_u32()
+    p.out.texture(id, head.width, head.height, 1, levels, .Rgba8Srgb, render.SAMPLED)
+    for i in 0..head.levels.len() {
+        let (from, w, h) = (head.levels[i].offset, head.levels[i].width, head.levels[i].height)
+        p.out.write_texture(id, i.to_u32(), 0, w, h, w * 4, result[from..from + w.to_u64() * h.to_u64() * 4])
+    }
+    p.out.group(REFLECT_GROUPS + 1 + k.to_u32(), REFLECT_LAYOUT, [(.Uniform, REFLECT), (.Texture, id), (.Sampler, REPEAT)])
+    p.reflections.pictures[k] = .Some((id, head.width, head.height, levels))
+    true
+}
+/// Writes the eight reflection numbers into the uniform buffer.
+fn Painter.write_reflection(mut p: Painter, floats: [f32; 8]) {
+    let b = std.bytes.Bytes.with_capacity(32)
+    let _ = put(mut b, floats)
+    p.out.write_buffer(REFLECT, 0, b.view_of())
+}
+/// The group for the pass of what a mirror sees, with its numbers written. Only the picture decides, never what was before.
+fn Painter.reflection_group(mut p: Painter, picture: kit.Picture) -> u32 {
+    let (group, floats) = p.reflection_of(picture)
+    p.write_reflection(floats)
+    group
+}
+/// The same without writing: the group and the eight numbers.
+fn Painter.reflection_of(mut p: Painter, picture: kit.Picture) -> (u32, [f32; 8]) {
+    let none = [0.0f32, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let .Some(r) = picture.reflect else { return (REFLECT_GROUPS, none) }
+    if !(r.mix.is_finite() && r.bright.is_finite() && r.yaw.is_finite()) {
+        p.says("The picture's `reflect` has a mix, brightness or yaw that is infinite or none at all (NaN). Something was divided by 0.")
+        return (REFLECT_GROUPS, none)
+    }
+    let k = r.map.to_u64()
+    if k >= p.reflections.files.len() {
+        p.says("The picture's `reflect` asks for picture ${r.map}, and `about` names ${p.reflections.files.len()} with `.reflection(..)`. The first is 0.")
+        return (REFLECT_GROUPS, none)
+    }
+    // until it has come mirrors show the sky
+    let .Some((_, wide, high, levels)) = p.reflections.pictures[k] else { return (REFLECT_GROUPS, none) }
+    // as sharp as what a mirror sees can hold: about three of its pixels go once round its middle for each of the picture's
+    let round = around_size(p.level).to_f32() * 2.83
+    let (sharp, w) = (0.0f32, (wide.to_f32() / round).max(1.0))
+    while w >= 2.0 { w = w * 0.5 ; sharp += 1.0 }
+    sharp = (sharp + w - 1.0).min((levels - 1).to_f32())
+    // half a texel at the coarsest mip that may be read, so the top doesn't wrap into the bottom with REPEAT
+    let top = std.num.min(sharp.ceil().to_u32(), levels - 1)
+    let edge = 0.5 / std.num.max(high >> top, 1).to_f32()
+    (REFLECT_GROUPS + 1 + r.map, [r.mix.clamp(0.0, 1.0), r.bright.clamp(0.0, 1000.0), r.yaw.cos(), r.yaw.sin(), sharp, edge, 0.0, 0.0])
+}

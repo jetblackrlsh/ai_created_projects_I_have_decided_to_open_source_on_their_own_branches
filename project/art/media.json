@@ -1,0 +1,44 @@
+[
+  {
+    "src": "Nightshift.mp4",
+    "out": "chapter0.mp4",
+    "start": 0,
+    "end": 622
+  },
+  {
+    "src": "Nightshift.mp4",
+    "out": "chapter1.mp4",
+    "start": 622,
+    "end": 3125
+  },
+  {
+    "src": "Nightshift.mp4",
+    "out": "chapter2.mp4",
+    "start": 3125,
+    "end": 4154
+  },
+  {
+    "src": "Nightshift.mp4",
+    "out": "chapter3.mp4",
+    "start": 4154,
+    "end": 5204
+  },
+  {
+    "src": "Nightshift.mp4",
+    "out": "chapter4.mp4",
+    "start": 5204,
+    "end": 6962
+  },
+  {
+    "src": "Nightshift.mp4",
+    "out": "chapter5.mp4",
+    "start": 6962,
+    "end": 8172
+  },
+  {
+    "src": "Nightshift.mp4",
+    "out": "chapter6.mp4",
+    "start": 8172,
+    "end": 8601
+  }
+]

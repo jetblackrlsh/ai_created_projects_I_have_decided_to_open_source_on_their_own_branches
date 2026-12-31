@@ -1,0 +1,84 @@
+/// Plays one clip at a time and fades between them, as Godot's AnimationPlayer does (4.7.2,
+/// scene/animation/animation_player.cpp). For what does one thing at a time. Two habits of
+/// Godot's that show, both as in its running game rather than in a manual `advance` call: the first `advance` after `play` holds the new clip's first frame, and a
+/// fade starts with the new clip at nothing. Backward play, queues and seeking are left out.
+namespace model
+
+@derive(Copy)
+priv struct Playing { clip: u64, at: f64 }
+/// `left` runs from the weight the clip had down to 0, over `time` seconds for a full 1.
+@derive(Copy)
+priv struct Fade { what: Playing, left: f32, time: f64 }
+
+pub struct Player {
+    priv current: Option<Playing> = .None
+    priv playing: bool = false
+    priv started: bool = false
+    priv fades: Vec<Fade> = []
+    pub speed: f64 = 1.0
+    priv mix: Mixer
+}
+
+pub fn Player.new() -> Player { Player { mix: Mixer.new() } }
+
+pub fn Player.is_playing(p: Player) -> bool { p.playing }
+/// The clip playing now, or the one that ended last.
+pub fn Player.clip(p: Player) -> Option<u64> { if p.current is .Some(c) { .Some(c.clip) } else { .None } }
+pub fn Player.time(p: Player) -> f64 { if p.current is .Some(c) { c.at } else { 0.0 } }
+
+priv fn Player.weight(p: Player) -> f32 {
+    let w: f32 = 1.0
+    for f in p.fades { w = w - f.left }
+    std.num.max(w, 0.0)
+}
+
+/// Starts a clip, fading from what is playing over `fade` seconds. Playing the clip that is
+/// already playing lets it carry on.
+pub fn Player.play(mut p: Player, m: Model, clip: u64, fade: f64) {
+    assert clip < m.clips.len()
+    let same = false
+    let at: f64 = 0.0
+    if p.current is .Some(c) {
+        if fade > 0.00001 { p.fades.push(Fade { what: c, left: p.weight(), time: fade }) } else { p.fades.clear() }
+        same = c.clip == clip
+        if same && c.at < m.clips[clip].length && !near_time(c.at, m.clips[clip].length) { at = c.at } else { same = false }
+    }
+    p.current = .Some(Playing { clip, at })
+    if same && p.playing { return }
+    p.started = true
+    p.playing = true
+}
+
+/// Moves on by `dt` seconds and writes the pose. Nodes that no playing clip moves keep theirs.
+pub fn Player.advance(mut p: Player, m: Model, dt: f64, mut pose: Pose) {
+    let .Some(c) = p.current else { return }
+    let clip = m.clips[c.clip]
+    let step: f64 = if p.started { 0.0 } else { dt * p.speed }
+    p.started = false
+    let weight = p.weight()
+    let before = c.at
+    c.at = clip.wrap(c.at + step)
+    let ended = !clip.loops && before <= clip.length && near_time(c.at, clip.length)
+    if ended {
+        c.at = clip.length
+        weight = 1.0
+        p.playing = false
+        p.fades.clear()
+    }
+    p.current = .Some(c)
+    p.mix.clear(m)
+    let _ = p.mix.add(m, c.clip, c.at, weight)
+    let going: Vec<Fade> = []
+    for f in p.fades {
+        let g = f
+        g.left = std.num.max(g.left.to_f64() - (p.speed * dt).abs() / g.time, 0.0).to_f32()
+        let over = g.left <= EPSILON
+        // its last frame still counts, a hair
+        if over { g.left = EPSILON }
+        g.what.at = m.clips[g.what.clip].wrap(g.what.at + dt * p.speed)
+        let _ = p.mix.add(m, g.what.clip, g.what.at, g.left)
+        if !over { going.push(g) }
+    }
+    p.fades = going
+    p.mix.apply(m, .Share, mut pose)
+}

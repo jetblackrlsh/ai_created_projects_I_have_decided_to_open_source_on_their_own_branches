@@ -1,0 +1,181 @@
+namespace game
+fn rz(a:f32)->kit.Turn {kit.turn_about(kit.vec3(0.0,0.0,1.0),a)}
+fn yaw(a:f32)->kit.Turn {kit.turn_about(kit.UP,a)}
+fn obj(mut p:kit.Picture,k:u32,at:kit.Vec3,r:kit.Turn,s:f32) {
+    p.add(kit.Thing {shape:.Model(k),at,turn:r,size:kit.vec3(s,s,s)})
+}
+fn link(mut p:kit.Picture,a:kit.Vec3,b:kit.Vec3,r:f32,c:u32) {
+    let v=b.minus(a)
+    let u=v.unit()
+    let t=if u.y< -0.999 {rz(3.14159)} else {kit.Turn {x:u.z,z:-u.x,w:1.0+u.y}.tidy()}
+    p.solid(kit.capsule(a.mix(b,0.5),r,v.length()+r*2.0).turned(t),kit.rgb(c))
+}
+fn tile(mut p:kit.Picture,x:f32,y:f32,z:f32,w:f32,h:f32,l:f32,c:u32) {
+    p.solid(kit.block(kit.vec3(x,y,z),kit.vec3(w,h,l)),kit.rgb(c))
+}
+fn v(x:f32,y:f32,z:f32)->kit.Vec3 {kit.vec3(x,y,z)}
+fn ray(mut p:kit.Picture,a:kit.Vec3,b:kit.Vec3,w:f32,c:u32) {
+ p.sprite(kit.Sprite {look:.Spark,at:a,tail:b,size:w,color:kit.rgb(c),bright:2.8})
+}
+fn orb(mut p:kit.Picture,a:kit.Vec3,w:f32,c:u32) {
+ p.add(kit.Thing {shape:.Ball,at:a,size:v(w,w,w),color:kit.rgb(c),glow:1.3})
+ p.sprite(kit.Sprite {at:a,tail:a,size:w*3.0,color:kit.rgb(c),bright:1.4,fade:0.55})
+}
+fn tint(k:u32)->u32 {if k==0 {0xFFBC32} else if k==1 {0xDA82FF} else if k==2 {0xAB68FF} else if k==3 {0x29EAFF} else {0xFF1944}}
+fn circle(mut p:kit.Picture,at:kit.Vec3,r:f32,c:u32,w:f32,vertical:bool) {
+ for j in 0..30 {
+  let a=j.to_f32()*0.20944
+  let b=a+0.211
+  let x=if vertical {v(a.cos(),a.sin(),0.0)} else {v(a.cos(),0.0,a.sin())}
+  let y=if vertical {v(b.cos(),b.sin(),0.0)} else {v(b.cos(),0.0,b.sin())}
+  ray(mut p,at.plus(x.times(r)),at.plus(y.times(r)),w,c)
+ }
+}
+fn star(mut p:kit.Picture,at:kit.Vec3,t:f32,c:u32) {
+ for j in 0..32 {
+  let a=j.to_f32()
+  let d=v((a*2.4).cos(),(a*2.4).sin(),0.64*(a*5.81).sin()).times((0.5+t*2.6)*(1.0+0.51*(a*1.72).cos()))
+  ray(mut p,at.plus(d),at.plus(d.times(t)),0.17*(1.01-t),if j%3==0 {0xFFFBDD} else {c})
+ }
+}
+fn world(mut p:kit.Picture,k:u32,t:f32) {
+ let lava=k>0 && k<4
+ let c=if lava {0xFF7538u32} else if k==0 {0x52DCFFu32} else {0x9C8BFFu32}
+ p.sky=kit.rgb(if lava {0x300E47} else {0x111546})
+ p.horizon=kit.rgb(if lava {0xFF553A} else if k==0 {0x508CCF} else {0x7C4ED0})
+ p.sun=v(-0.48,0.83,0.53);p.sun_color=kit.rgb(0xFFEAD9);p.shade=0.62;p.stars=0.8;p.clouds=0.28;p.bloom=0.85;p.vivid=0.22
+ p.wet=.Some(kit.Wet {level:0.0,much:0.25})
+ orb(mut p,v(7.0,6.8,-23.0),8.0,c)
+ for j in 0..19 {
+  let a=j.to_f32()
+  let x=a*2.7-24.3
+  let h=3.6+2.58*(a*22.14).sin()
+  if lava {
+   obj(mut p,8,v(x,h-4.0,-11.0-2.4*(a*1.4).sin()),yaw(a),1.35)
+   orb(mut p,v(x,(t*2.0+a*4.8).sin()*3.0+3.4,-8.3),0.084,c)
+  } else {
+   tile(mut p,x,h-3.0,-13.0,2.56,9.0,3.0,0x232654)
+   for u in 0..5 {tile(mut p,x,h+0.98-u.to_f32()*0.63,-11.47,1.98,0.19,0.1,if (j+u)%3==0 {c} else {0x424476})}
+  }
+ }
+ tile(mut p,0.0,-1.22,0.0,65.0,0.3,39.0,if lava {0xE44226} else {0x141D45})
+ tile(mut p,0.0,-0.51,0.0,12.52,0.9,9.64,0x0D0F23)
+ for j in 0..8 {
+  for i in 0..6 {
+   let x=j.to_f32()*1.54-5.39
+   let z=i.to_f32()*1.56-3.9
+   tile(mut p,x,-0.066,z,1.51,0.13,1.53,if lava {if (i+j)%2==0 {0x42243D} else {0x3B2037}} else if (i+j)%2==0 {0x293567} else {0x26305B})
+  }
+ }
+ for side in [-1.0f32,1.0f32] {
+  tile(mut p,0.0,0.01,side*4.68,12.38,0.06,0.085,c)
+  tile(mut p,6.15*side,0.01,0.0,0.085,0.06,9.43,c)
+  for i in 0..7 {
+   let z=(i.to_f32()-3.0)*1.45
+   tile(mut p,side*6.64,-0.12,z,0.7,0.62,1.27,0x17162F)
+   tile(mut p,side*6.64,0.21,z,0.24,0.03,0.94,c)
+   if lava {obj(mut p,8,v(9.1*side,-1.3,z*1.6),yaw(z),0.52)}
+   else {
+    tile(mut p,side*8.3,0.9,z,0.8,3.9,1.2,0x232857)
+    tile(mut p,side*7.87,1.51,z,0.09,2.11,0.27,c)
+   }
+  }
+ }
+}
+fn cast(mut p:kit.Picture,k:u32,at:kit.Vec3,t:f32,scale:f32) {
+ obj(mut p,k,at.plus(v(0.0,0.045*(t*3.5+k.to_f32()).sin(),0.0)),yaw(3.14159+0.13*(t+k.to_f32()).sin()),scale)
+}
+fn scene(g:Play,mut p:kit.Picture) {
+ let t=g.ticks.to_f32()/60.0
+ let k=g.stage
+ let mint=0x45FFE4u32
+ let gold=0xFFBD39u32
+ let red=0xFF214Eu32
+ if g.state==.Menu || g.state==.Won {
+  p.camera=kit.camera(v(0.22*t.sin(),2.38,12.7),v(0.0,2.4,0.0),36.0)
+  world(mut p,2,t)
+  obj(mut p,6,v(0.0,2.5,-2.5),rz(t*0.32),3.41)
+  cast(mut p,1,v(-2.05,0.0,-0.95),t,0.9);cast(mut p,2,v(2.05,0.0,-0.95),t,0.9)
+  cast(mut p,0,v(0.0,0.0,0.5),t,1.0);cast(mut p,5,v(1.19,0.2,1.4),t,0.85)
+  cast(mut p,3,v(-3.47,0.0,-1.6),t,0.75);cast(mut p,4,v(3.47,0.0,-1.6),t,0.75)
+  return
+ }
+ p.camera=kit.camera(v(0.0,13.5,12.4),v(0.0,0.54,0.0),42.0)
+ world(mut p,k,t)
+ if k==0 {
+  tile(mut p,0.0,-0.26,-5.37,11.5,0.5,1.4,0x334872)
+  cast(mut p,1,v(-3.8,0.0,-5.0),t,0.51);cast(mut p,2,v(3.8,0.0,-5.0),t,0.51);cast(mut p,5,v(0.0,0.0,-5.0),t,0.69)
+ }
+ let clock=g.ticks%cycle(g)
+ let left=cycle(g)-clock
+ if clock>=15 && g.clear==0 && !g.ready {
+  let c=if left<=7 {0xFFF4ABu32} else {red}
+  let f=(left.to_f32()-7.0).max(0.0)/(cycle(g).to_f32()-22.0)
+  if k==0 || k==4 {
+   for j in 0..5 {
+    let offset=(j.to_f32()-2.0)*0.45
+    let ball=if lane(g) {v(g.aim.x+offset,0.54,-4.66*f+g.aim.z*(1.0-f))} else {v(-6.14*f+g.aim.x*(1.0-f),0.54,g.aim.z+offset)}
+    orb(mut p,ball,0.23,if k==0 {0xFE68C6} else {0x73C9FF})
+   }
+   for s in [-1.0f32,1.0f32] {
+    let x=g.aim.x+s*1.22
+    let z=g.aim.z+s*1.12
+    if lane(g) {
+     tile(mut p,x,0.04,0.0,0.087,0.035,9.28,c)
+     ray(mut p,v(x,0.2,4.6*f),v(x,0.2,-4.6*f),0.16,c)
+    } else {
+     tile(mut p,0.0,0.04,z,12.2,0.035,0.087,c)
+     ray(mut p,v(6.0*f,0.2,z),v(-6.0*f,0.2,z),0.16,c)
+    }
+   }
+   if lane(g) {tile(mut p,g.aim.x,0.014,0.0,2.43,0.024,9.27,if left<=7 {c} else {0x8F1A44})}
+   else {tile(mut p,0.0,0.014,g.aim.z,12.2,0.024,2.23,if left<=7 {c} else {0x8F1A44})}
+  } else {
+   circle(mut p,g.aim.plus(v(0.0,0.08,0.0)),1.65,c,0.15,false)
+   circle(mut p,g.aim.plus(v(0.0,0.09,0.0)),1.65*f+0.01,c,0.088,false)
+  }
+  if left<=7 {star(mut p,g.aim.plus(v(0.0,0.43,0.0)),1.0-left.to_f32()/8.0,c)}
+ }
+ if k!=0 && g.clear==0 {
+  let a=target(g)
+  circle(mut p,a.plus(v(0.0,0.11,0.0)),1.16,mint,0.13,false)
+  if k==1 && g.got%2==1 {cast(mut p,5,a,t,0.7)}
+  else if k==5 {
+   let h=1.5-g.charge.to_f32()/62.0
+   for j in 0..3 {
+    tile(mut p,a.x,h*0.5,a.z+0.42*(j.to_f32()-1.0),1.41,h,0.4,0x7886B3)
+    tile(mut p,a.x,h,a.z+0.42*(j.to_f32()-1.0),0.88,0.04,0.14,0xACFF31)
+   }
+  } else if k==3 {
+   let out=v(4.2*((g.got+1).to_f32()*2.6).sin(),1.73,-4.6)
+   obj(mut p,6,out,rz(-t),0.92);orb(mut p,out,0.46,gold)
+   obj(mut p,6,a.plus(v(0.0,0.73,0.0)),rz(t*3.0),0.6)
+  } else {obj(mut p,7,a.plus(v(0.0,0.84+0.16*(t*4.0).sin(),0.0)),yaw(t*2.0),1.16)}
+  if k==4 {
+   for j in 0..5 {
+    let q=t*3.3+j.to_f32()*1.2566
+    orb(mut p,g.pos.plus(v(0.52*q.cos(),0.16,0.52*q.sin())),0.156,0xFF7029)
+   }
+  }
+  if g.charge>0 {ray(mut p,g.pos.plus(v(0.0,1.08,0.0)),a.plus(v(0.0,0.66,0.0)),0.28,mint)}
+ }
+ let hero=if k==4 {3u32} else if k==5 {4u32} else {0u32}
+ let at=g.pos.plus(v(0.0,if g.running {0.13*(t*12.0).sin().abs()} else {0.0},0.0))
+ if g.hit%8<5 {
+  let base=if hero==0 {9u32} else if hero==3 {14u32} else {19u32}
+  let stride=if g.running {0.58*(t*12.0).sin()} else {0.0f32}
+  let rot=yaw(g.face)
+  obj(mut p,base,at,rot,0.47)
+  for j in 0..2u32 {
+   let a=stride*(2.0*j.to_f32()-1.0)
+   obj(mut p,base+1+j,at.plus(v(0.0,0.8272,0.0)),kit.turn_about(kit.RIGHT,a).then(rot),0.47)
+   obj(mut p,base+3+j,at.plus(v(0.0,1.2267,0.0)),kit.turn_about(kit.RIGHT,if g.charge>0 {1.0} else {-a}).then(rot),0.47)
+  }
+ }
+ circle(mut p,g.pos.plus(v(0.0,0.07,0.0)),0.51,gold,0.09,false)
+ if g.dash>0 {ray(mut p,at.plus(v(0.0,0.71,0.0)),at.minus(g.dir.times(1.96)).plus(v(0.0,0.34,0.0)),0.4,if k==4 {gold} else {mint})}
+ if g.pop>0 {
+  star(mut p,g.impact,1.0-g.pop.to_f32()/27.0,mint)
+  if k==3 {ray(mut p,at.plus(v(0.0,1.13,0.0)),g.impact,0.41,gold)}
+ }
+}

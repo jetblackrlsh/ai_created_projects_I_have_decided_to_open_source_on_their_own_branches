@@ -1,0 +1,138 @@
+namespace game
+pub struct Play {
+ state:kit.State=.Menu
+ stage:u32=0
+ ticks:u32=0
+ ready:bool=false
+ quick:bool=false
+ pos:kit.Vec3=kit.Vec3 {}
+ aim:kit.Vec3=kit.Vec3 {}
+ impact:kit.Vec3=kit.Vec3 {}
+ dir:kit.Vec3=kit.Vec3 {}
+ points:u32=0
+ bank:u32=0
+ hp:u32=5
+ got:u32=0
+ charge:u32=0
+ hit:u32=0
+ dash:u32=0
+ cool:u32=0
+ clear:u32=0
+ pop:u32=0
+ face:f32=3.14159
+ running:bool=false
+}
+fn next(x:u32)->u32 {if x>0 {x-1} else {0u32}}
+fn cue(mut s:kit.Sound,k:u32) {s.play(.Own(k),kit.How {loud:0.68})}
+fn reset(mut g:Play) {
+ g=Play {state:.Playing,stage:g.stage,quick:g.quick,points:g.bank,bank:g.bank,pos:v(0.0,0.0,2.75)}
+}
+fn total(k:u32)->u32 {if k==0 {15u32} else if k==1 {6u32} else if k==2 {5u32} else if k==3 {8u32} else if k==4 {7u32} else {5u32}}
+fn duration(k:u32)->u32 {if k==0 {900u32} else if k<3 {2100u32} else {2460u32}}
+fn target(g:Play)->kit.Vec3 {
+ let j=g.got
+ let t=g.ticks.to_f32()/60.0
+ if g.stage==1 && j%2==1 {return v(3.95,0.0,2.5*(t*1.1).sin())}
+ if g.stage==1 {return v(-4.0,0.0,-2.7+2.7*(j/2).to_f32())}
+ if g.stage==3 {return v(3.81*(0.75*t+j.to_f32()*2.2).sin(),0.0,1.46*(t*1.3).cos()+1.0)}
+ let a=(j*3+g.stage)%8
+ v(4.0*(a.to_f32()*0.7854).cos(),0.0,2.94*(a.to_f32()*0.7854).sin())
+}
+fn cycle(g:Play)->u32 {if g.stage==0 {83u32} else if g.stage==4 {67u32} else if g.stage==5 {87u32} else {107u32}}
+fn lane(g:Play)->bool {(g.ticks/cycle(g))%2==1}
+fn danger(g:Play)->bool {
+ if g.stage==0 || g.stage==4 {
+  if lane(g) {return (g.aim.x-g.pos.x).abs()<1.22}
+  return (g.aim.z-g.pos.z).abs()<1.12
+ }
+ g.pos.far_from(g.aim)<1.65
+}
+fn needed(k:u32)->u32 {if k==5 {76u32} else if k==2 {38u32} else if k==3 {15u32} else {1u32}}
+fn playstep(mut g:Play,i:kit.Input,mut s:kit.Sound) {
+ g.ticks+=1;g.hit=next(g.hit);g.pop=next(g.pop);g.cool=next(g.cool);g.dash=next(g.dash)
+ let d=v(i.axis(0,1),0.0,i.axis(2,3)).at_most(1.0)
+ g.running=d.length()>0.01
+ if g.running {g.face=kit.yaw_of(d)}
+ if i.pressed(7) && g.cool==0 {
+  g.dir=d.unit_or(v(0.0,0.0,-1.0));g.dash=19;g.cool=58;cue(mut s,6)
+ }
+ let q=g.pos.plus(if g.dash>9 {g.dir.times(0.27)} else {d.times(0.099)})
+ g.pos=v(q.x.clamp(-5.1,5.1),0.0,q.z.clamp(-3.55,3.55))
+ let rate=cycle(g)
+ let clock=g.ticks%rate
+ if clock==15 {g.aim=g.pos;cue(mut s,3)}
+ if clock==rate-7 && g.hit==0 && g.dash==0 && danger(g) {
+  g.hp-=1;g.hit=49;cue(mut s,4)
+ }
+ if g.hp==0 || g.ticks>=duration(g.stage) && g.stage!=0 {g.state=.Lost;return}
+ if g.stage==0 {g.got=g.ticks/60;g.points=g.bank+g.got*60}
+ else {
+  let goal=target(g)
+  let near=g.pos.far_from(goal)<1.16
+  if near && (g.stage==1 || g.stage==4 || i.holds(6) || i.pressed(6)) {
+   g.charge+=1
+  } else if g.stage!=5 {g.charge=0}
+  if g.charge>=needed(g.stage) {
+   g.charge=0;g.got+=1;g.points+=225;g.pop=26;g.impact=goal
+   if g.stage==3 {g.impact=v(4.2*(g.got.to_f32()*2.6).sin(),1.73,-4.6);cue(mut s,5)}
+   else {cue(mut s,2)}
+  }
+ }
+ if g.got>=total(g.stage) {g.clear=80;g.points+=g.hp*100+(duration(g.stage)-g.ticks)/6;cue(mut s,7)}
+}
+fn registered()->kit.About {
+ kit.about("Perfect Aim and the Number Squad")
+ .model("jet.glb").model("green.glb").model("muse.glb").model("lava.glb").model("acid.glb").model("orange.glb").model("porta.glb").model("prism.glb").model("crag.glb")
+ .model("jettorso.glb").model("jetlegl.glb").model("jetlegr.glb").model("jetarml.glb").model("jetarmr.glb")
+ .model("lavatorso.glb").model("lavalegl.glb").model("lavalegr.glb").model("lavaarml.glb").model("lavaarmr.glb")
+ .model("acidtorso.glb").model("acidlegl.glb").model("acidlegr.glb").model("acidarml.glb").model("acidarmr.glb")
+ .loop_file("night","night.wav").channel("night",.Music).loop_file("storm","storm.wav").channel("storm",.Music)
+ .sound_file("edge","edge.wav").sound_file("alarm","alarm.wav").sound_file("impact","impact.wav").sound_file("burst","burst.wav").sound_file("dash","dash.wav").sound_file("clear","clear.wav")
+ .action("left",["KeyA","ArrowLeft"]).action("right",["KeyD","ArrowRight"]).action("up",["KeyW","ArrowUp"]).action("down",["KeyS","ArrowDown"])
+ .action("begin",["Enter"]).action("arcade",["KeyF"]).action("focus",["Space","KeyJ"]).action("dash",["ShiftLeft","KeyK"]).action("retry",["KeyR"]).action("title",["KeyT"])
+}
+impl kit.Game for Play {
+ fn about()->kit.About {registered()}
+ fn meshes(_level:u32)->Vec<kit.Mesh> {[]}
+ fn start(_seed:u64,_level:u32)->Self {Play {}}
+ fn state(g:Self)->kit.State {g.state}
+ fn numbers(g:Self,mut n:kit.Numbers) {
+  n.count("level",g.stage.to_i64()+1);n.count("hp",g.hp.to_i64());n.count("score",g.points.to_i64());n.count("done",g.got.to_i64());n.place("player",g.pos)
+  n.count("reel",if g.quick {0i64} else if g.state==.Won {7i64} else if g.ready {g.stage.to_i64()+1} else {0i64})
+ }
+ fn step(mut g:Self,i:kit.Input,mut s:kit.Sound) {
+  if i.pressed(9) {g=Play {};return}
+  if g.state==.Menu || g.state==.Won {
+   g.ticks+=1
+   if i.pressed(4) || i.pressed(5) {g=Play {quick:i.pressed(5),state:.Playing,ready:true,ticks:1}}
+   return
+  }
+  if i.pressed(8) || g.state==.Lost && i.pressed(4) {reset(mut g);return}
+  if g.state==.Lost {return}
+  if g.ready {g.ticks+=1;if i.pressed(4) {reset(mut g)};return}
+  if g.clear>0 {
+   g.clear-=1
+   if g.clear==0 {
+    if g.stage==5 {g.state=.Won}
+    else {g=Play {state:.Playing,quick:g.quick,ready:true,stage:g.stage+1,points:g.points,bank:g.points}}
+   }
+   return
+  }
+  s.hold(.Own(if g.stage<3 {0u32} else {1u32}),kit.How {loud:0.34})
+  playstep(mut g,i,mut s)
+ }
+ fn auto(g:Self)->Option<kit.Moves> {
+  let held=0u32
+  if g.state==.Menu || g.ready && g.ticks>=15 {held=kit.holding([4])}
+  else if !g.ready && g.clear==0 {
+   let d=target(g).minus(g.pos)
+   if g.stage==0 {d=v((g.ticks.to_f32()*0.04).sin(),0.0,(g.ticks.to_f32()*0.04).cos())}
+   held=kit.holding([6])
+   if d.x.abs()>0.25 {held|=kit.holding([if d.x<0.0 {0u32} else {1u32}])}
+   if d.z.abs()>0.25 {held|=kit.holding([if d.z<0.0 {2u32} else {3u32}])}
+   if g.ticks%cycle(g)==cycle(g)-15 && danger(g) {held|=kit.holding([7])}
+  }
+  .Some(kit.Moves {held})
+ }
+ fn draw(g:Self,mut p:kit.Picture) {scene(g,mut p);hud(g,mut p.words)}
+}

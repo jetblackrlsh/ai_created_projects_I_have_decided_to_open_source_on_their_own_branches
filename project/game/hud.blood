@@ -1,0 +1,53 @@
+namespace game
+fn hud(g:Play,mut w:kit.Words) {
+ let dark=kit.rgb(0x0C0D22)
+ let white=kit.rgb(0xFFF4DA)
+ let gold=kit.rgb(0xFFCA57)
+ let mint=kit.rgb(0x56FFDE)
+ let red=kit.rgb(0xFF556C)
+ let k=g.stage
+ let name=if k==0 {"PAINTBALL"} else if k==1 {"HEAT PATCH"} else if k==2 {"THE TINGLING"} else if k==3 {"PERFECT AIM"} else if k==4 {"NUMBER SEVEN"} else {"THE UNDERSTUDY"}
+ let task=if k==0 {"Dodge the paint for 15 seconds."} else if k==1 {"Share a heat patch and two wins."} else if k==2 {"Drain five bursts of static."} else if k==3 {"Open eight portals to nowhere."} else if k==4 {"Slip past the marksmen."} else {"Melt five barriers with acid."}
+ let tip=if k==0 {"Leave the red lane before it flashes."} else if k==1 {"Take each crystal to Orange."} else if k==2 {"Hold SPACE inside each green circle."} else if k==3 {"Track the ring and hold SPACE to fire."} else if k==4 {"Reach seven crystals. Dash through fire."} else {"Hold SPACE nearby. Dodge, then resume."}
+ let level=k+1
+ if g.state==.Menu || g.state==.Won {
+  let win=g.state==.Won
+  w.box(.Top,0.0,2.4,45.0,4.51,0.0,dark)
+  w.text(.Top,0.0,3.46,2.22,mint,"N I G H T S H I F T    /    3 D")
+  w.text(.Top,0.0,8.57,10.14,dark,if win {"AWAKE"} else {"PERFECT AIM"})
+  w.text(.Top,0.0,7.77,10.14,white,if win {"AWAKE"} else {"PERFECT AIM"})
+  w.box(.Top,0.0,19.15,59.0,5.9,0.0,dark)
+  w.text(.Top,0.0,20.34,3.15,gold,if win {"6 / 6    +    ${g.points} PTS"} else {"AND THE NUMBER SQUAD"})
+  w.box(.Top,0.0,81.42,78.0,8.6,0.15,dark)
+  w.text(.Top,0.0,83.76,3.37,white,"ENTER   STORY      /      F   ARCADE")
+  w.text(.Top,0.0,92.0,2.54,mint,"WASD   MOVE     +     SHIFT   DASH")
+  return
+ }
+ let lost=g.state==.Lost
+ if g.ready || lost {
+  w.box(.Top,0.0,21.0,91.0,58.0,0.18,dark.faded(0.95))
+  w.box(.Top,0.0,21.0,91.0,0.57,0.0,if lost {red} else {mint})
+  w.text(.Top,0.0,26.0,2.75,gold,"0${level}  /  06      +      ${g.points} PTS")
+  w.text(.Top,0.0,32.0,5.32,if lost {red} else {white},if lost {"DREAM BROKEN"} else {name})
+  w.text(.Top,0.0,43.0,3.04,white,task)
+  w.text(.Top,0.0,49.0,2.85,mint,tip)
+  w.text(.Top,0.0,56.8,2.43,white,"WASD   MOVE     SHIFT   DASH     T   TITLE")
+  w.box(.Top,0.0,65.0,52.0,8.0,0.19,mint)
+  w.text(.Top,0.0,67.23,3.12,dark,if lost {"ENTER   RETRY"} else {"ENTER   BEGIN"})
+  return
+ }
+ let amount=total(k)
+ let secs=(duration(k)-g.ticks+59)/60
+ w.box(.Top,0.0,1.7,96.0,10.6,0.24,dark)
+ w.text(.Top,-30.5,3.25,2.66,mint,name)
+ w.text(.Top,0.0,3.25,2.65,gold,"${secs} S    /    ${g.points} PTS")
+ w.text(.Top,32.0,3.25,2.72,white,"${g.got} / ${amount}")
+ for j in 0..5u32 {w.box(.Top,-41.86+j.to_f32()*5.7,8.11,4.9,1.95,0.05,if j<g.hp {mint} else {red})}
+ w.bar(.Top,0.0,8.1,27.0,1.91,1.0-g.cool.to_f32()/58.0,gold)
+ w.bar(.Top,32.0,8.1,25.0,1.91,g.got.to_f32()/amount.to_f32(),mint)
+ let warn=g.ticks%cycle(g)>=15 && g.ticks%cycle(g)<cycle(g)-7 && danger(g)
+ w.box(.Top,0.0,87.3,94.0,10.5,0.18,dark)
+ w.text(.Top,0.0,89.1,2.88,if warn {red} else {white},if g.clear>0 {"STAGE CLEAR"} else if warn {"MOVE OR DASH!"} else if k==1 && g.got%2==1 {"Catch Orange!"} else if k==1 && g.got>0 {"Collect a creative win."} else {tip})
+ if g.charge>0 {w.bar(.Top,0.0,94.4,54.0,1.57,g.charge.to_f32()/needed(k).to_f32(),mint)}
+ else {w.text(.Top,0.0,94.0,2.1,gold,"SHIFT   DASH      /      R   RETRY      /      T   TITLE")}
+}
