@@ -1,0 +1,38 @@
+[
+ {
+  "src": "../../../The First Orc of the Year.mp4",
+  "out": "chapter0.mp4",
+  "start": 0,
+  "end": 3365
+ },
+ {
+  "src": "../../../The First Orc of the Year.mp4",
+  "out": "chapter1.mp4",
+  "start": 3365,
+  "end": 4574
+ },
+ {
+  "src": "../../../The First Orc of the Year.mp4",
+  "out": "chapter2.mp4",
+  "start": 4574,
+  "end": 5076
+ },
+ {
+  "src": "../../../The First Orc of the Year.mp4",
+  "out": "chapter3.mp4",
+  "start": 5076,
+  "end": 6004
+ },
+ {
+  "src": "../../../The First Orc of the Year.mp4",
+  "out": "chapter4.mp4",
+  "start": 6004,
+  "end": 8009
+ },
+ {
+  "src": "../../../The First Orc of the Year.mp4",
+  "out": "chapter5.mp4",
+  "start": 8009,
+  "end": 9888
+ }
+]

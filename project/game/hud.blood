@@ -1,0 +1,68 @@
+namespace game
+fn hud(g:Play,mut w:kit.Words) {
+ let ink=kit.rgb(0x0B0B23)
+ let milk=kit.rgb(0xFFF1D6)
+ let gold=kit.rgb(0xFFC357)
+ let teal=kit.rgb(0x46FBE3)
+ let rose=kit.rgb(0xFF5979)
+ let fog=kit.rgb(0xB9BBDA)
+ let n=g.stage+1
+ let name=if n==1 {"DRAGON RUN"} else if n==2 {"ARCANE LIBRARY"} else if n==3 {"ELVEN ECHO"} else if n==4 {"THROUGH THE VEIL"} else {"ONE WORD"}
+ if g.state==.Menu {
+  w.box(.Top,0.0,3.72,43.0,4.96,0.39,ink)
+  w.text(.Top,0.0,4.51,2.51,gold,"C O N T I N U I T Y   B U R E A U")
+  w.text(.Top,0.0,10.6,9.82,ink,"THE FIRST ORC")
+  w.text(.Top,0.0,9.82,9.82,milk,"THE FIRST ORC")
+  w.text(.Top,0.0,21.1,5.46,ink,"O F   T H E   Y E A R")
+  w.text(.Top,0.0,20.58,5.46,gold,"O F   T H E   Y E A R")
+  for d in [-1.0f32,1.0] {w.box(.Top,d*38.0,23.97,13.0,0.51,0.0,gold)}
+  w.box(.Top,0.0,79.31,60.0,8.62,0.43,gold)
+  w.text(.Top,0.0,80.95,4.05,ink,"ENTER    /    STORY MODE")
+  w.box(.Top,0.0,89.45,60.0,6.41,0.43,ink)
+  w.text(.Top,0.0,90.64,2.94,milk,"X   /   ARCADE    +    NO FILMS")
+  return
+ }
+ let count=total(g.stage)
+ let lost=g.state==.Lost
+ let won=g.state==.Won
+ if g.ready || lost || won || g.pause {
+  let top=if won {"HAPPY NEW YEAR"} else if lost {"TIMELINE LOST"} else if g.pause {"PAUSED"} else {name}
+  let story=if n==1 {"A newborn is rewriting reality. Find him."} else if n==2 {"The tracker became an unreadable scroll."} else if n==3 {"Ask the elves to reveal its spell."} else if n==4 {"The scroll points to Baby New Year."} else {"Calm the child. One word will rewind the day."}
+  let task=if n==1 {"Take the lantern lane. Leap the fire wall."} else if n==2 {"Collect scrolls. Jump over red books."} else if n==3 {"Watch each pattern. Repeat it on YOUR TURN."} else if n==4 {"Fly the scroll inside every golden ring."} else {"Tap on seven heartbeats in the gold zone."}
+  let keys=if n==1 {"LEFT / RIGHT   Change lane      SPACE   Jump"} else if n==2 {"ARROWS   Move       SPACE   Jump"} else if n==3 {"LEFT    /    SPACE    /    RIGHT"} else if n==4 {"ARROWS   Steer horizontally and vertically"} else {"SPACE   Tap once inside the gold zone"}
+  w.box(.Top,0.0,17.0,94.0,65.0,0.39,ink.faded(0.967))
+  w.box(.Top,0.0,17.0,94.0,0.63,0.0,if lost {rose} else {gold})
+  w.text(.Top,0.0,21.12,2.91,teal,"FILE  0${n} / 05       +       ${g.points} PTS")
+  w.text(.Top,0.0,28.0,6.19,if lost {rose} else {gold},top)
+  w.text(.Top,0.0,41.0,3.13,milk,if won {"Reality is restored. Only the Bureau remembers."} else if lost {"${name}     /     ${g.wave} OF ${count}"} else {story})
+  w.text(.Top,0.0,47.2,3.12,milk,if won {"The little green orc is still in his arms."} else if lost {"Retry with ${g.bank} points banked."} else {task})
+  w.text(.Top,0.0,56.0,2.94,teal,if won {"ENTER   Story      X   Arcade"} else {keys})
+  w.box(.Top,0.0,65.1,52.0,8.71,0.52,gold)
+  w.text(.Top,0.0,66.71,4.07,ink,if won {"T    /    TITLE"} else if lost {"ENTER   /   RETRY"} else if g.pause {"P    /    RESUME"} else {"ENTER   /   BEGIN"})
+  return
+ }
+ w.box(.Top,0.0,2.36,95.0,10.6,0.54,ink.faded(0.951))
+ w.text(.Top,0.0,3.32,3.27,milk,"0${n}   ${name}      ${g.wave}/${count}      ${g.points} PTS")
+ for j in 0..4u32 {w.box(.Top,-39.0+5.3*j.to_f32(),9.0,4.5,2.04,0.33,if g.hp>j {rose} else {kit.rgb(0x482339)})}
+ w.bar(.Top,1.0,9.24,32.0,1.52,g.wave.to_f32()/count.to_f32(),teal)
+ w.text(.Top,31.6,8.35,2.67,gold,"CHAIN  x${g.chain}")
+ let accent=if g.hit>15 {rose} else if g.flash>0 {teal} else {gold}
+ let lane=if target(g)< -1.0 {"LEFT"} else if target(g)>1.0 {"RIGHT"} else {"CENTER"}
+ let high=if altitude(g)>0.6 {"HIGH"} else if altitude(g)< -0.6 {"LOW"} else {"MID"}
+ let ready=g.phase>=listen(g)
+ let input=if g.note==0 {"LEFT"} else if g.note==1 {"SPACE"} else {"RIGHT"}
+ let word=if g.clear>0 {"STAGE CLEAR"} else if g.hit>15 && n!=2 || n==2 && g.hit>60 {"MISS"} else if g.flash>9 {if g.perfect {"PERFECT"} else {"GOOD"}} else if n==1 {if leap(g) {if g.phase+37>=beat(g) {"SPACE   /   JUMP!"} else {"FIRE WALL"}} else {"LANTERN   /   ${lane}"}} else if n==2 {"CATCH THE SCROLL"} else if n==3 {if !ready {if g.lit>0 {"WATCH   /   ${input}"} else {"WATCH"}} else {"YOUR TURN     ${g.pos} / ${g.wave+3}"}} else if n==4 {"${lane}   /   ${high}"} else if (pulse(g)-center(g)).abs()<=width(g) {"TAP SPACE"} else {"HEARTBEAT"}
+ w.box(.Top,0.0,81.37,64.0,10.82,0.43,ink)
+ w.text(.Top,0.0,82.38,3.8,accent,word)
+ if n==5 {
+  w.box(.Top,0.0,88.46,56.0,1.58,0.12,kit.rgb(0x655579))
+  w.box(.Top,56.0*(center(g)-0.5),88.12,112.0*width(g),2.24,0.05,gold)
+  w.box(.Top,56.0*(pulse(g)-0.5),87.58,1.05,3.42,0.04,milk)
+ } else if n==3 {
+  for j in 0..g.wave+3 {w.box(.Top,6.82*(j.to_f32()-(g.wave.to_f32()+2.0)*0.5),88.31,5.85,1.86,0.1,if ready && g.pos>j || !ready && g.phase>=60+j*37 {teal} else {kit.rgb(0x514868)})}
+ } else {
+  w.bar(.Top,0.0,88.36,56.0,1.62,if n==2 {1.0-g.phase.to_f32()/460.0} else {pulse(g)},accent)
+ }
+ w.box(.Top,0.0,93.21,90.0,4.86,0.15,ink)
+ w.text(.Top,0.0,94.05,2.48,fog,if n<=2 {"ARROWS   MOVE     SPACE   JUMP     P   PAUSE     R   RETRY"} else if n==3 {"LEFT     SPACE     RIGHT         P   PAUSE     R   RETRY"} else if n==4 {"ARROWS   STEER       P   PAUSE       R   RETRY"} else {"SPACE   TAP IN GOLD       P   PAUSE       R   RETRY"})
+}

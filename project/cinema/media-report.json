@@ -1,0 +1,164 @@
+[
+  {
+    "src": "../../../The First Orc of the Year.mp4",
+    "out": "chapter0.mp4",
+    "start": 0,
+    "end": 3365,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "140.208333",
+          "nb_frames": "3365"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "140.208000",
+          "nb_frames": "6574"
+        }
+      ],
+      "format": {
+        "duration": "140.208333"
+      }
+    }
+  },
+  {
+    "src": "../../../The First Orc of the Year.mp4",
+    "out": "chapter1.mp4",
+    "start": 3365,
+    "end": 4574,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "50.375000",
+          "nb_frames": "1209"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "50.375000",
+          "nb_frames": "2363"
+        }
+      ],
+      "format": {
+        "duration": "50.375000"
+      }
+    }
+  },
+  {
+    "src": "../../../The First Orc of the Year.mp4",
+    "out": "chapter2.mp4",
+    "start": 4574,
+    "end": 5076,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "20.916667",
+          "nb_frames": "502"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "20.916000",
+          "nb_frames": "982"
+        }
+      ],
+      "format": {
+        "duration": "20.916667"
+      }
+    }
+  },
+  {
+    "src": "../../../The First Orc of the Year.mp4",
+    "out": "chapter3.mp4",
+    "start": 5076,
+    "end": 6004,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "38.666667",
+          "nb_frames": "928"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "38.666000",
+          "nb_frames": "1814"
+        }
+      ],
+      "format": {
+        "duration": "38.666667"
+      }
+    }
+  },
+  {
+    "src": "../../../The First Orc of the Year.mp4",
+    "out": "chapter4.mp4",
+    "start": 6004,
+    "end": 8009,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "83.541667",
+          "nb_frames": "2005"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "83.541000",
+          "nb_frames": "3918"
+        }
+      ],
+      "format": {
+        "duration": "83.541667"
+      }
+    }
+  },
+  {
+    "src": "../../../The First Orc of the Year.mp4",
+    "out": "chapter5.mp4",
+    "start": 8009,
+    "end": 9888,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "78.291667",
+          "nb_frames": "1879"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "78.291000",
+          "nb_frames": "3671"
+        }
+      ],
+      "format": {
+        "duration": "78.291667"
+      }
+    }
+  }
+]

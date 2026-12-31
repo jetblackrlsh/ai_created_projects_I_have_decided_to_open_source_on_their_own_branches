@@ -1,0 +1,270 @@
+/// Reading a .glb takes the browser some 45 ms, three pictures' worth. So a worker does it and sends the model back as plain
+/// bytes, which the game only has to copy. `pack` and `unpack` go through everything a `Model` holds, in the same order.
+///
+///     let j = model.job(ticket, options, bytes)       // for a background thread; its result is `model.run_job(j)`
+///     if model.unpack_result(result) is .Some(r) { r.model }   // or why there is none
+namespace model
+
+pub const JOB_MODEL: u32 = 11
+
+pub fn job(ticket: u32, o: LoadOptions, bytes: [u8]) -> Vec<u8> {
+    let b = std.bytes.Bytes.with_capacity(1024 + bytes.len())
+    b.push_u32_le(JOB_MODEL)
+    b.push_u32_le(ticket)
+    put_options(mut b, o)
+    b.push_bytes(bytes)
+    std.bytes.Bytes.into_vec(move b)
+}
+
+pub fn run_job(job: [u8]) -> Vec<u8> {
+    let r = std.bytes.Reader.new(job)
+    let _ = r.u32_le()
+    let ticket = r.u32_le() ?? 0
+    let b = std.bytes.Bytes.with_capacity(job.len() + 65536)
+    b.push_u32_le(JOB_MODEL)
+    b.push_u32_le(ticket)
+    let .Some(options) = get_options(mut r) else {
+        b.push_u32_le(0)
+        put_str(mut b, "the job to read a model came broken")
+        return std.bytes.Bytes.into_vec(move b)
+    }
+    let file = r.take(r.remaining()) ?? job[0..0]
+    match try load(file, options) {
+        .Ok(m) => { b.push_u32_le(1) ; pack(m, mut b) }
+        .Err(e) => { b.push_u32_le(0) ; put_str(mut b, e.message()) }
+    }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+/// The ticket of the job, and the model or why there is none.
+pub struct Result { pub ticket: u32, pub model: Option<Model>, pub why: str }
+
+/// `.None` when these bytes are the result of another kind of job.
+pub fn unpack_result(bytes: [u8]) -> Option<Result> {
+    let r = std.bytes.Reader.new(bytes)
+    if bytes.len() < 8 || (r.u32_le() ?? 0) != JOB_MODEL { return .None }
+    let ticket = r.u32_le() ?? 0
+    if (r.u32_le() ?? 0) != 1 { return .Some(Result { ticket, model: .None, why: get_str(mut r) ?? "the model could not be read" }) }
+    let m = unpack(mut r)
+    .Some(Result { ticket, why: if m.is_none() { "the model came back broken" } else { "" }, model: move m })
+}
+
+// --- the parts ---
+
+priv fn put_options(mut b: std.bytes.Bytes, o: LoadOptions) {
+    b.push_u64_le(o.bake_fps.to_bits())
+    put_flag(mut b, o.drop_still_tracks)
+    put_flag(mut b, o.thin_keys)
+    for list in [o.moves_only.clone(), o.loops.clone()] { put_n(mut b, list.len()) ; for s in list { put_str(mut b, s) } }
+    put_flag(mut b, o.from_anywhere)
+}
+priv fn get_words(mut r: std.bytes.Reader) -> Option<Vec<str>> {
+    let n = get_count(mut r, 4)?
+    let out: Vec<str> = []
+    for _ in 0..n { out.push(get_str(mut r)?) }
+    .Some(move out)
+}
+priv fn get_options(mut r: std.bytes.Reader) -> Option<LoadOptions> {
+    let bake_fps = std.f64.from_bits(r.u64_le()?)
+    let (drop_still_tracks, thin_keys) = (get_flag(mut r)?, get_flag(mut r)?)
+    let (moves_only, loops) = (get_words(mut r)?, get_words(mut r)?)
+    .Some(LoadOptions { bake_fps, drop_still_tracks, thin_keys, moves_only, loops, from_anywhere: get_flag(mut r)? })
+}
+
+priv fn put_f(mut b: std.bytes.Bytes, v: f32) { b.push_u32_le(v.to_bits()) }
+priv fn get_f(mut r: std.bytes.Reader) -> Option<f32> { .Some(std.f32.from_bits(r.u32_le()?)) }
+priv fn put_n(mut b: std.bytes.Bytes, v: u64) { b.push_u32_le(v.to_u32()) }
+priv fn get_n(mut r: std.bytes.Reader) -> Option<u64> { .Some(r.u32_le()?.to_u64()) }
+/// How many of something follow, each at least `least` bytes long: a broken number must not ask for memory.
+priv fn get_count(mut r: std.bytes.Reader, least: u64) -> Option<u64> {
+    let n = r.u32_le()?.to_u64()
+    if n * least > r.remaining() { .None } else { .Some(n) }
+}
+priv fn put_flag(mut b: std.bytes.Bytes, v: bool) { b.push_u32_le(if v { 1 } else { 0 }) }
+priv fn get_flag(mut r: std.bytes.Reader) -> Option<bool> { .Some(r.u32_le()? != 0) }
+priv fn put_str(mut b: std.bytes.Bytes, s: str) { put_n(mut b, s.len()) ; b.push_str(s) }
+priv fn get_str(mut r: std.bytes.Reader) -> Option<str> {
+    let n = get_count(mut r, 1)?
+    let bytes = r.take(n)?
+    if (try std.text.from_utf8_slice(bytes)) is .Ok(s) { .Some(s.clone()) } else { .None }
+}
+/// One more than the number, 0 for none.
+priv fn put_maybe(mut b: std.bytes.Bytes, v: Option<u64>) { b.push_u32_le(if v is .Some(n) { n.to_u32() + 1 } else { 0 }) }
+priv fn get_maybe(mut r: std.bytes.Reader) -> Option<Option<u64>> {
+    let n = r.u32_le()?.to_u64()
+    .Some(if n == 0 { Option.None } else { Option.Some(n - 1) })
+}
+priv fn put_floats(mut b: std.bytes.Bytes, v: [f32]) { put_n(mut b, v.len()) ; for x in v { b.push_u32_le(x.to_bits()) } }
+priv fn get_floats(mut r: std.bytes.Reader) -> Option<Vec<f32>> {
+    let n = get_count(mut r, 4)?
+    let from = r.take(n * 4)?
+    let out: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n { out.push(std.f32.from_bits(word_at(from, i * 4))) }
+    .Some(move out)
+}
+@inline
+priv fn word_at(b: [u8], at: u64) -> u32 { b[at].to_u32() | (b[at + 1].to_u32() << 8) | (b[at + 2].to_u32() << 16) | (b[at + 3].to_u32() << 24) }
+priv fn put_bytes(mut b: std.bytes.Bytes, v: [u8]) { put_n(mut b, v.len()) ; b.push_bytes(v) }
+priv fn get_bytes(mut r: std.bytes.Reader) -> Option<Vec<u8>> { let n = get_count(mut r, 1)? ; .Some(r.take(n)?.to_vec()) }
+
+priv fn put_v3(mut b: std.bytes.Bytes, v: Vec3) { put_f(mut b, v.x) ; put_f(mut b, v.y) ; put_f(mut b, v.z) }
+priv fn get_v3(mut r: std.bytes.Reader) -> Option<Vec3> { let (x, y, z) = (get_f(mut r)?, get_f(mut r)?, get_f(mut r)?) ; .Some(Vec3 { x, y, z }) }
+priv fn put_box(mut b: std.bytes.Bytes, v: Box3) { put_v3(mut b, v.lo) ; put_v3(mut b, v.hi) }
+priv fn get_box(mut r: std.bytes.Reader) -> Option<Box3> { let (lo, hi) = (get_v3(mut r)?, get_v3(mut r)?) ; .Some(Box3 { lo, hi }) }
+priv fn put_use(mut b: std.bytes.Bytes, v: Option<TextureUse>) { put_maybe(mut b, if v is .Some(u) { .Some(u.texture) } else { .None }) ; put_n(mut b, if v is .Some(u) { u.uv_set } else { 0 }) }
+priv fn get_use(mut r: std.bytes.Reader) -> Option<Option<TextureUse>> {
+    let (t, uv_set) = (get_maybe(mut r)?, get_n(mut r)?)
+    .Some(if t is .Some(texture) { Option.Some(TextureUse { texture, uv_set }) } else { Option.None })
+}
+
+pub fn pack(m: Model, mut b: std.bytes.Bytes) {
+    put_n(mut b, m.morph_count)
+    put_n(mut b, m.nodes.len())
+    for n in m.nodes {
+        put_str(mut b, n.name)
+        put_maybe(mut b, n.parent)
+        put_v3(mut b, n.rest.move_by)
+        for v in [n.rest.turn.x, n.rest.turn.y, n.rest.turn.z, n.rest.turn.w] { put_f(mut b, v) }
+        put_v3(mut b, n.rest.scale)
+        put_maybe(mut b, n.mesh)
+        put_maybe(mut b, n.skin)
+        put_n(mut b, n.first_morph)
+        put_str(mut b, n.extras)
+    }
+    put_n(mut b, m.meshes.len())
+    for k in m.meshes {
+        put_str(mut b, k.name)
+        put_floats(mut b, k.verts)
+        put_bytes(mut b, k.skin)
+        put_n(mut b, k.indices.len())
+        for i in k.indices { b.push_u32_le(i) }
+        for v in [k.tangents.view_of(), k.uv1.view_of(), k.colors.view_of()] { put_floats(mut b, v) }
+        put_n(mut b, k.morphs.len())
+        for o in k.morphs { put_str(mut b, o.name) ; put_f(mut b, o.weight) ; put_floats(mut b, o.positions) ; put_floats(mut b, o.normals) }
+        put_n(mut b, k.primitives.len())
+        for p in k.primitives {
+            for v in [p.first_index, p.index_count, p.first_vertex, p.vertex_count] { put_n(mut b, v) }
+            put_maybe(mut b, p.material)
+            put_box(mut b, p.bounds)
+        }
+    }
+    put_n(mut b, m.skins.len())
+    for s in m.skins {
+        put_n(mut b, s.joints.len())
+        for j in s.joints { put_n(mut b, j) }
+        put_n(mut b, s.inverse_bind.len())
+        for a in s.inverse_bind { for v in a.m { put_f(mut b, v) } }
+        put_n(mut b, s.reach.len())
+        for x in s.reach { put_box(mut b, x) }
+    }
+    put_n(mut b, m.clips.len())
+    for c in m.clips {
+        put_str(mut b, c.name)
+        b.push_u64_le(c.length.to_bits())
+        put_flag(mut b, c.loops)
+        put_floats(mut b, c.times)
+        put_floats(mut b, c.values)
+        put_n(mut b, c.tracks.len())
+        for t in c.tracks {
+            // the path: 0 move, 1 turn, 2 scale, and 3 and more the morph
+            for v in [t.node, match t.path { .Move => 0u64, .Turn => 1, .Scale => 2, .Morph { index } => 3 + index }, t.first_key, t.keys, t.first_value] { put_n(mut b, v) }
+            put_flag(mut b, t.step)
+        }
+        put_box(mut b, c.bounds)
+    }
+    put_n(mut b, m.materials.len())
+    for a in m.materials {
+        put_str(mut b, a.name)
+        for v in a.base_color { put_f(mut b, v) }
+        for u in [a.base_texture, a.metal_rough_texture, a.normal_texture, a.occlusion_texture, a.emissive_texture] { put_use(mut b, u) }
+        for v in [a.metallic, a.roughness, a.normal_scale, a.occlusion_strength, a.emissive[0], a.emissive[1], a.emissive[2], a.specular] { put_f(mut b, v) }
+        // 0 opaque, 1 cut off at a number, 2 mixed
+        let (alpha, cutoff): (u64, f32) = match a.alpha { .Opaque => (0, 0.0), .Mask { cutoff } => (1, cutoff), .Blend => (2, 0.0) }
+        put_n(mut b, alpha)
+        put_f(mut b, cutoff)
+        put_flag(mut b, a.double_sided)
+        put_str(mut b, a.extras)
+    }
+    put_n(mut b, m.textures.len())
+    for t in m.textures {
+        put_n(mut b, t.image)
+        for f in [t.mag, t.min, t.mip] { put_flag(mut b, f == .Linear) }
+        for w in [t.wrap_u, t.wrap_v] { put_n(mut b, match w { .Repeat => 0, .Clamp => 1, .Mirror => 2 }) }
+    }
+    put_n(mut b, m.images.len())
+    for i in m.images {
+        put_str(mut b, i.name)
+        put_flag(mut b, i.kind == .Jpeg)
+        put_n(mut b, i.width)
+        put_n(mut b, i.height)
+        put_flag(mut b, i.srgb)
+        put_bytes(mut b, i.bytes)
+    }
+}
+
+/// `.None` when the bytes are cut short, or make a model that doesn't hold together.
+pub fn unpack(mut r: std.bytes.Reader) -> Option<Model> {
+    let m = Model { morph_count: get_n(mut r)?, nodes: [], meshes: [], skins: [], clips: [], materials: [], textures: [], images: [] }
+    for _ in 0..get_count(mut r, 60)? {
+        let (name, parent, move_by) = (get_str(mut r)?, get_maybe(mut r)?, get_v3(mut r)?)
+        let (x, y, z, w) = (get_f(mut r)?, get_f(mut r)?, get_f(mut r)?, get_f(mut r)?)
+        let rest = Trs { move_by, turn: Quat { x, y, z, w }, scale: get_v3(mut r)? }
+        m.nodes.push(Node { name, parent, rest, mesh: get_maybe(mut r)?, skin: get_maybe(mut r)?, first_morph: get_n(mut r)?, extras: get_str(mut r)? })
+    }
+    for _ in 0..get_count(mut r, 36)? {
+        let k = Mesh { name: get_str(mut r)?, verts: get_floats(mut r)?, skin: get_bytes(mut r)?, indices: [], tangents: [], uv1: [], colors: [], morphs: [], primitives: [] }
+        let n = get_count(mut r, 4)?
+        let from = r.take(n * 4)?
+        k.indices = Vec.with_capacity(n)
+        for i in 0..n { k.indices.push(word_at(from, i * 4)) }
+        k.tangents = get_floats(mut r)?
+        k.uv1 = get_floats(mut r)?
+        k.colors = get_floats(mut r)?
+        for _ in 0..get_count(mut r, 16)? { k.morphs.push(Morph { name: get_str(mut r)?, weight: get_f(mut r)?, positions: get_floats(mut r)?, normals: get_floats(mut r)? }) }
+        for _ in 0..get_count(mut r, 44)? { k.primitives.push(Primitive { first_index: get_n(mut r)?, index_count: get_n(mut r)?, first_vertex: get_n(mut r)?, vertex_count: get_n(mut r)?, material: get_maybe(mut r)?, bounds: get_box(mut r)? }) }
+        m.meshes.push(move k)
+    }
+    for _ in 0..get_count(mut r, 12)? {
+        let s = Skin { joints: [], inverse_bind: [], reach: [] }
+        for _ in 0..get_count(mut r, 4)? { s.joints.push(get_n(mut r)?) }
+        for _ in 0..get_count(mut r, 48)? {
+            let a: [f32; 12] = [0.0; 12]
+            for i in 0..12u64 { a[i] = get_f(mut r)? }
+            s.inverse_bind.push(Affine { m: a })
+        }
+        for _ in 0..get_count(mut r, 24)? { s.reach.push(get_box(mut r)?) }
+        m.skins.push(move s)
+    }
+    for _ in 0..get_count(mut r, 52)? {
+        let c = Clip { name: get_str(mut r)?, length: std.f64.from_bits(r.u64_le()?), loops: get_flag(mut r)?, times: get_floats(mut r)?, values: get_floats(mut r)?, tracks: [], bounds: Box3 {} }
+        for _ in 0..get_count(mut r, 24)? {
+            let (node, path, first_key, keys, first_value) = (get_n(mut r)?, get_n(mut r)?, get_n(mut r)?, get_n(mut r)?, get_n(mut r)?)
+            let kind: Path = if path == 0 { .Move } else if path == 1 { .Turn } else if path == 2 { .Scale } else { .Morph { index: path - 3 } }
+            c.tracks.push(Track { node, path: kind, step: get_flag(mut r)?, first_key, keys, first_value })
+        }
+        c.bounds = get_box(mut r)?
+        m.clips.push(move c)
+    }
+    for _ in 0..get_count(mut r, 100)? {
+        let name = get_str(mut r)?
+        let base_color: [f32; 4] = [get_f(mut r)?, get_f(mut r)?, get_f(mut r)?, get_f(mut r)?]
+        let (base_texture, metal_rough_texture, normal_texture, occlusion_texture, emissive_texture) = (get_use(mut r)?, get_use(mut r)?, get_use(mut r)?, get_use(mut r)?, get_use(mut r)?)
+        let v: [f32; 8] = [0.0; 8]
+        for i in 0..8u64 { v[i] = get_f(mut r)? }
+        let (kind, cutoff) = (get_n(mut r)?, get_f(mut r)?)
+        let (double_sided, extras) = (get_flag(mut r)?, get_str(mut r)?)
+        let alpha: Alpha = if kind == 0 { .Opaque } else if kind == 1 { .Mask { cutoff } } else { .Blend }
+        m.materials.push(Material { name, base_color, base_texture, metallic: v[0], roughness: v[1], metal_rough_texture, normal_texture, normal_scale: v[2], occlusion_texture, occlusion_strength: v[3], emissive: [v[4], v[5], v[6]], emissive_texture, specular: v[7], alpha, double_sided, extras })
+    }
+    for _ in 0..get_count(mut r, 24)? {
+        let image = get_n(mut r)?
+        let (mag, min, mip) = (filter(get_flag(mut r)?), filter(get_flag(mut r)?), filter(get_flag(mut r)?))
+        m.textures.push(Texture { image, mag, min, mip, wrap_u: wrap(get_n(mut r)?), wrap_v: wrap(get_n(mut r)?) })
+    }
+    for _ in 0..get_count(mut r, 24)? {
+        m.images.push(Image { name: get_str(mut r)?, kind: if get_flag(mut r)? { .Jpeg } else { .Png }, width: get_n(mut r)?, height: get_n(mut r)?, srgb: get_flag(mut r)?, bytes: get_bytes(mut r)? })
+    }
+    if r.remaining() > 0 || !m.is_whole() { .None } else { .Some(move m) }
+}
+priv fn filter(linear: bool) -> Filter { if linear { .Linear } else { .Nearest } }
+priv fn wrap(n: u64) -> Wrap { if n == 0 { .Repeat } else if n == 1 { .Clamp } else { .Mirror } }

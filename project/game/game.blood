@@ -1,0 +1,247 @@
+namespace game
+pub struct Play {
+ state:kit.State=.Menu
+ stage:u32=0
+ quick:bool=false
+ ready:bool=false
+ pause:bool=false
+ ticks:u32=0
+ phase:u32=0
+ wave:u32=0
+ hp:u32=4
+ points:u32=0
+ bank:u32=0
+ chain:u32=0
+ flash:u32=0
+ hit:u32=0
+ delay:u32=0
+ jump:u32=0
+ clear:u32=0
+ x:f32=0.0
+ z:f32=0.0
+ lane:f32=0.0
+ motion:f32=0.0
+ turn:f32=0.0
+ pos:u32=0
+ note:u32=0
+ lit:u32=0
+ perfect:bool=false
+}
+fn reset(mut g:Play) {g=Play {state:.Playing,stage:g.stage,quick:g.quick,points:g.bank,bank:g.bank}}
+fn total(k:u32)->u32 {[16u32,9,4,13,7][k.to_u64()]}
+fn beat(g:Play)->u32 {if g.stage==0 {102-g.wave*3} else if g.stage==3 {128-g.wave*4} else {141-g.wave*9}}
+fn leap(g:Play)->bool {g.wave%4==2 || g.wave==13}
+fn target(g:Play)->f32 {
+ let a=[-1.0f32,1.0,0.0,0.0,-1.0,0.0,0.0,1.0,-1.0,1.0,0.0,0.0,-1.0,0.0,0.0,1.0]
+ a[(g.wave%16).to_u64()]*2.65
+}
+fn lift(g:Play)->f32 {1.87*(g.jump.to_f32()*3.141593/48.0).sin()}
+fn book(g:Play,j:u32)->kit.Vec3 {
+ let t=g.ticks.to_f32()/60.0
+ if j==0 {v(4.86*(t*1.51).sin(),0.72,-1.44)} else if j==1 {v(4.86*(t*1.27+2.0).cos(),0.72,1.38)} else {v(0.0,0.72,3.3*(t*1.46).cos())}
+}
+fn goal(g:Play)->kit.Vec3 {
+ let n=(g.wave%9).to_u64()
+ let x=[-3.8f32,3.8,3.8,-3.8,0.0,3.8,-3.8,3.8,0.0]
+ let z=[-2.9f32,-2.9,2.9,2.9,0.0,-2.9,0.0,2.9,-2.9]
+ v(x[n],0.0,z[n])
+}
+fn altitude(g:Play)->f32 {[1.3f32,-1.3,0.0,1.6,0.0,-1.6,1.3,0.0,-1.4,1.4,0.0,-1.3,1.6][(g.wave%13).to_u64()]}
+fn tune(g:Play,k:u32)->u32 {
+ let notes=[1u32,0,2,1,2,0,1,0,2,1,1,0,2,2,0,1,2,0]
+ notes[((g.wave*(g.wave+5)/2+k)%18).to_u64()]
+}
+fn listen(g:Play)->u32 {60+(g.wave+3)*37}
+fn pulse(g:Play)->f32 {g.phase.to_f32()/beat(g).to_f32()}
+fn center(g:Play)->f32 {[0.48f32,0.66,0.39,0.55,0.71,0.46,0.58][(g.wave%7).to_u64()]}
+fn width(g:Play)->f32 {0.174-0.008*g.wave.to_f32()}
+fn cue(mut s:kit.Sound,k:u32) {s.play(.Own(k),kit.How {loud:0.82})}
+fn ding(mut g:Play,mut s:kit.Sound,n:u32) {
+ g.note=n
+ g.lit=22
+ s.play(.Pass,kit.How {pitch:[0.78f32,1.0,1.28][n.to_u64()],loud:0.67})
+}
+fn miss(mut g:Play,mut s:kit.Sound) {
+ g.chain=0
+ g.flash=0
+ g.hit=28
+ g.hp-=1
+ s.play(.Hit,kit.How {loud:0.4})
+ if g.hp==0 {g.state=.Lost}
+}
+fn score(mut g:Play,mut s:kit.Sound,fine:bool) {
+ g.wave+=1
+ g.chain+=1
+ g.perfect=fine
+ g.points+=120+g.chain*20+if fine {100u32} else {0u32}
+ g.flash=23
+ if g.stage!=2 {s.play(.Pass,kit.How {pitch:if fine {1.27} else {1.0},loud:0.4})}
+ if g.wave==total(g.stage) {
+  g.clear=90
+  g.points+=g.hp*250
+  if g.stage==4 && g.quick {cue(mut s,8)} else {s.play(.Win,kit.How {loud:0.52})}
+ }
+}
+fn playstep(mut g:Play,i:kit.Input,mut s:kit.Sound) {
+ g.ticks+=1
+ if g.hit>0 {g.hit-=1}
+ if g.flash>0 {g.flash-=1}
+ if g.delay>0 {g.delay-=1}
+ if g.jump>0 {g.jump-=1}
+ if g.lit>0 {g.lit-=1}
+ if g.ticks==1 && (g.quick || g.stage!=3) {cue(mut s,3+g.stage)}
+ let dx=i.axis(0,1)
+ let dz=i.axis(2,3)
+ if g.stage<2 && i.pressed(4) && g.jump==0 {g.jump=48 ; cue(mut s,9)}
+ g.phase+=1
+ if g.stage==0 {
+  if i.pressed(0) || i.pressed(1) || g.delay==0 && dx!=0.0 {
+   g.lane=(g.lane+dx*2.65).clamp(-2.65,2.65)
+   g.delay=19
+  }
+  g.x+=(g.lane-g.x).clamp(-0.31,0.31)
+  if g.phase+37==beat(g) {cue(mut s,9)}
+  if g.phase>=beat(g) {
+   let dist=(target(g)-g.x).abs()
+   if leap(g) && lift(g)>0.72 || !leap(g) && dist<0.91 {
+    score(mut g,mut s,if leap(g) {lift(g)>1.69} else {dist<0.17 && g.jump==0})
+   } else {miss(mut g,mut s)}
+   g.phase=0
+  }
+ } else if g.stage==1 {
+  let speed=if dx!=0.0 && dz!=0.0 {0.068f32} else {0.096f32}
+  g.x=(g.x+dx*speed).clamp(-4.9,4.9)
+  g.z=(g.z+dz*speed).clamp(-3.64,3.64)
+  g.motion=(dx.abs()+dz.abs()).min(1.0)
+  if g.motion>0.0 {g.turn=if dx!=0.0 {-dx*1.571} else if dz>0.0 {3.142} else {0.0}}
+  let point=v(g.x,0.0,g.z)
+  for j in 0..3u32 {
+   let b=book(g,j)
+   if g.hit==0 && lift(g)<0.94 && point.minus(v(b.x,0.0,b.z)).length()<0.68 {miss(mut g,mut s); g.hit=78}
+  }
+  if g.state==.Lost {return}
+  if goal(g).minus(point).length()<0.79 {score(mut g,mut s,g.phase<88);g.phase=0}
+  else if g.phase>=460 {miss(mut g,mut s);g.phase=0}
+ } else if g.stage==2 {
+  let end=listen(g)
+  if g.phase>=60 && g.phase<end && (g.phase-60)%37==0 {ding(mut g,mut s,tune(g,(g.phase-60)/37))}
+  if g.phase>=end {
+   let n=if i.pressed(0) {0u32} else if i.pressed(4) {1u32} else if i.pressed(1) {2u32} else {3u32}
+   if n!=3 {ding(mut g,mut s,n)}
+   if n!=3 && n!=tune(g,g.pos) || g.phase>=end+570 {
+    miss(mut g,mut s)
+    g.pos=0
+    g.phase=0
+   } else if n!=3 {
+    g.pos+=1
+    if g.pos==g.wave+3 {
+     score(mut g,mut s,g.phase<end+177)
+     g.pos=0
+     g.phase=0
+    }
+   }
+  }
+ } else if g.stage==3 {
+  g.x=(g.x+dx*0.094).clamp(-3.6,3.6)
+  g.z=(g.z-dz*0.082).clamp(-2.23,2.23)
+  g.turn+=(-dx*0.34-g.turn)*0.16
+  if g.phase+36==beat(g) {cue(mut s,9)}
+  if g.phase>=beat(g) {
+   let d=v(g.x-target(g),g.z-altitude(g),0.0).length()
+   if d<1.16 {score(mut g,mut s,d<0.42)} else {miss(mut g,mut s)}
+   g.phase=0
+  }
+ } else {
+  if g.phase==(beat(g).to_f32()*(center(g)-width(g))).to_u32() {s.play(.Pass,kit.How {pitch:0.66,loud:0.32})}
+  if i.pressed(4) || g.phase>=beat(g) {
+   let d=(pulse(g)-center(g)).abs()
+   if d<=width(g) {score(mut g,mut s,d<0.056)} else {miss(mut g,mut s)}
+   g.phase=0
+  }
+ }
+}
+fn registered()->kit.About {
+ kit.about("The First Orc of the Year")
+ .model("dennis.glb").model("elder.glb").model("mage.glb").model("orcling.glb")
+ .model("wyrm.glb").model("port.glb").model("starboard.glb").model("lantern.glb").model("shelf.glb").model("book.glb").model("scroll.glb").model("baby.glb").model("tower.glb").model("axe.glb")
+ .loop_file("rush","rush.wav").channel("rush",.Music)
+ .loop_file("veil","veil.wav").channel("veil",.Music)
+ .loop_file("heart","heart.wav").channel("heart",.Music)
+ .sound_file("dry","dry.wav").channel("dry",.Dialogue)
+ .sound_file("snap","snap.wav").channel("snap",.Dialogue)
+ .sound_file("elvish","elvish.wav").channel("elvish",.Dialogue)
+ .sound_file("thanks","thanks.wav").channel("thanks",.Dialogue)
+ .sound_file("whisper","whisper.wav").channel("whisper",.Dialogue)
+ .sound_file("restart","restart.wav").channel("restart",.Dialogue)
+ .sound_file("swoop","wind.wav")
+ .action("left",["ArrowLeft","KeyA"]).action("right",["ArrowRight","KeyD"])
+ .action("up",["ArrowUp","KeyW"]).action("down",["ArrowDown","KeyS"])
+ .action("act",["Space"]).action("begin",["Enter"]).action("retry",["KeyR"])
+ .action("title",["KeyT"]).action("arcade",["KeyX"]).action("pause",["KeyP"])
+}
+impl kit.Game for Play {
+ fn about()->kit.About {registered()}
+ fn meshes(_level:u32)->Vec<kit.Mesh> {[]}
+ fn start(_seed:u64,_level:u32)->Self {Play {}}
+ fn state(g:Self)->kit.State {g.state}
+ fn numbers(g:Self,mut n:kit.Numbers) {
+  n.count("level",g.stage.to_i64()+1)
+  n.count("hp",g.hp.to_i64())
+  n.count("wave",g.wave.to_i64())
+  n.count("score",g.points.to_i64())
+  n.count("chain",g.chain.to_i64())
+  n.count("phase",g.phase.to_i64())
+  n.number("x",g.x)
+  n.number("z",g.z)
+  n.count("reel",if g.quick {0i64} else if g.state==.Won {6i64} else if g.ready {g.stage.to_i64()+1} else {0i64})
+ }
+ fn step(mut g:Self,i:kit.Input,mut s:kit.Sound) {
+  if i.pressed(7) {g=Play {};return}
+  if g.state==.Menu || g.state==.Won {
+   g.ticks+=1
+   if i.pressed(5) || i.pressed(8) {g=Play {state:.Playing,quick:i.pressed(8),ready:true,delay:1}}
+   return
+  }
+  if i.pressed(6) || g.state==.Lost && i.pressed(5) {reset(mut g);return}
+  if g.state==.Lost {return}
+  if g.ready {
+   if g.delay>0 {g.delay=0;return}
+   if i.pressed(5) {reset(mut g)}
+   return
+  }
+  if i.pressed(9) {g.pause= !g.pause}
+  if g.pause {return}
+  if g.clear>0 {
+   g.clear-=1
+   if g.clear==0 {
+    if g.stage==4 {g.state=.Won}
+    else {g=Play {state:.Playing,quick:g.quick,ready:true,stage:g.stage+1,points:g.points,bank:g.points,delay:1}}
+   }
+   return
+  }
+  if g.stage!=2 {s.hold(.Own(if g.stage<2 {0u32} else if g.stage==3 {1u32} else {2u32}),kit.How {loud:0.65})}
+  playstep(mut g,i,mut s)
+ }
+ fn auto(g:Self)->Option<kit.Moves> {
+  let held:u32=0
+  if g.state==.Menu || g.ready && g.delay==0 {held=kit.holding([5])}
+  else if g.clear==0 && !g.ready {
+   if g.stage==0 {
+    if !leap(g) && g.phase>11 && (target(g)-g.lane).abs()>0.2 && g.delay==0 {held=kit.holding([if target(g)>g.lane {1u32} else {0u32}])}
+    if leap(g) && g.phase+23==beat(g) {held=kit.holding([4])}
+   } else if g.stage==1 || g.stage==3 {
+    let a=if g.stage==1 {goal(g)} else {v(target(g),0.0,-altitude(g))}
+    if (a.x-g.x).abs()>0.07 {held=kit.holding([if a.x>g.x {1u32} else {0u32}])}
+    let z=if g.stage==1 {g.z} else {-g.z}
+    if (a.z-z).abs()>0.07 {held|=kit.holding([if a.z>z {3u32} else {2u32}])}
+    if g.stage==1 && g.jump==0 {
+     for j in 0..3u32 {if book(g,j).minus(v(g.x,0.72,g.z)).length()<1.46 {held|=kit.holding([4])}}
+    }
+   } else if g.stage==2 {
+    if g.phase>=listen(g)+12 && g.phase%17==0 {held=kit.holding([[0u32,4,1][tune(g,g.pos).to_u64()]])}
+   } else if pulse(g)>=center(g) {held=kit.holding([4])}
+  }
+  .Some(kit.Moves {held})
+ }
+ fn draw(g:Self,mut p:kit.Picture) {scene(g,mut p);hud(g,mut p.words)}
+}

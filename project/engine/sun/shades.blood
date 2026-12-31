@@ -1,0 +1,138 @@
+/// The sun's shadow maps: which are drawn this frame, and how much of each. The nearest is new in every frame. The others
+/// are drawn a part at a time into a layer that nothing reads yet, and change places with the old one when they are whole,
+/// so no frame costs more than its neighbours. See `Sun.step`.
+namespace sun
+
+/// How far the middle of a map may be from where it should be, in shares of its reach.
+priv const SHADOW_SLACK: f32 = 0.10
+
+/// What a frame draws of one map: part `part` of `of`, on layer `layer`, as the light of `sun.cascades[slot]` sees it.
+@derive(Copy)
+pub struct Throw {
+    pub map: u64
+    pub part: u32
+    pub of: u32
+    pub layer: u32
+    pub slot: u64
+    pub from: Cascade
+}
+pub fn Throw.is_first(t: Throw) -> bool { t.part == 0 }
+/// People and animals move most, so they are drawn when the map is about to be seen.
+pub fn Throw.is_last(t: Throw) -> bool { t.part + 1 == t.of }
+/// Whether thing number `n` is drawn in this part. The number must stay the same until the map is whole.
+pub fn Throw.takes(t: Throw, n: i32) -> bool { let of = t.of.to_i32(); ((n % of) + of) % of == t.part.to_i32() }
+
+/// A map on its way, where its middle was asked to be, and the part it has got to.
+@derive(Copy)
+priv struct Drawing { from: Cascade, middle: render.Vec3, part: u32 }
+
+pub struct Shades {
+    /// What the picture reads, near to far, and on which layers.
+    pub maps: Vec<Cascade> = []
+    pub layers: Vec<u32> = []
+    priv aimed: Vec<render.Vec3> = []
+    priv coming: Vec<Option<Drawing>> = []
+    priv spare: Vec<u32> = []
+    /// For how many frames each map has not fitted any more. One a frame is drawn whole: who has waited longest, then the nearest.
+    priv owed: Vec<u32> = []
+    priv version: u32 = 0
+}
+
+pub fn Shades.new() -> Shades { Shades {} }
+
+/// Layers for `n` maps: one each, and another for all but the nearest.
+pub fn shade_layers(n: u64) -> u64 { if n == 0 { 0 } else { n * 2 - 1 } }
+
+/// The map that is on its way for each of the far ones, for the light that draws it.
+pub fn Shades.on_the_way(h: Shades) -> [Option<Cascade>; 3] {
+    let out: [Option<Cascade>; 3] = [.None, .None, .None]
+    for i in 1..h.coming.len() { if h.coming[i] is .Some(k) { out[i - 1] = .Some(k.from) } }
+    out
+}
+
+/// How many shadow maps there are, one behind the other, their pixels along a side, and half a side of each in metres.
+@derive(Copy, Eq, Show)
+pub struct Maps {
+    pub count: u64
+    pub pixels: u32
+    pub reach: [f32; 4]
+    /// In how many pictures each map is drawn, a part in each: far ones cost less so. See `Throw.takes`.
+    pub every: [u32; 4] = [1, 1, 1, 1]
+}
+
+/// With numbers that can be drawn, whatever they were: at most four maps, each with a side and pixels.
+pub fn Maps.mended(m: Maps) -> Maps {
+    let out = m
+    out.count = std.num.min(m.count, 4)
+    out.pixels = std.num.clamp(m.pixels, 16, 8192)
+    for i in 0..4u64 {
+        out.every[i] = std.num.clamp(m.every[i], 1, 64)
+        if !(m.reach[i] >= 0.01 && m.reach[i] <= 100000.0) { out.reach[i] = if i == 0 { 20.0 } else { out.reach[i - 1] * 4.0 } }
+    }
+    out
+}
+
+/// Moves on by one frame and returns what it draws. `to_sun` and `way`, where the camera looks, are one metre long. `version`: another
+/// one when something that stands still has changed.
+pub fn Shades.step(mut h: Shades, to_sun: render.Vec3, eye: render.Vec3, way: render.Vec3, maps: Maps, number: u32, version: u32) -> Vec<Throw> {
+    let q = maps.mended()
+    let ahead = render.vec3(way.x, way.y * 0.3, way.z)
+    let out: Vec<Throw> = []
+    let new = h.maps.len() != q.count
+    if new { h = Shades {} }
+    let changed = version != h.version
+    h.version = version
+    let next = 0u64
+    if !new {
+        for i in 1..q.count {
+            let r = q.reach[i]
+            let away = eye.add(ahead.scale(r * 0.72)).sub(h.aimed[i])
+            // one that is new in every picture anyway never has to wait
+            if q.every[i] > 1 && (changed || h.owed[i] > 0 || away.dot(away) >= (r * SHADOW_SLACK) * (r * SHADOW_SLACK)) { h.owed[i] += 1 }
+            if h.owed[i] > h.owed[next] { next = i }
+        }
+    }
+    for i in 0..q.count {
+        let r = q.reach[i]
+        let middle = eye.add(ahead.scale(r * 0.72))
+        let aim = Cascade.aim(to_sun, middle, r, q.pixels, eye)
+        if new {
+            h.maps.push(aim)
+            h.aimed.push(middle)
+            h.layers.push(i.to_u32())
+            h.spare.push((if i == 0 { 0 } else { q.count + i - 1 }).to_u32())
+            h.coming.push(.None)
+            h.owed.push(0)
+            out.push(Throw { map: i, part: 0, of: 1, layer: i.to_u32(), slot: i, from: aim })
+            continue
+        }
+        if i == 0 || i == next {
+            h.maps[i] = aim
+            h.aimed[i] = middle
+            h.coming[i] = .None
+            h.owed[i] = 0
+            out.push(Throw { map: i, part: 0, of: 1, layer: h.layers[i], slot: i, from: aim })
+            continue
+        }
+        h.maps[i].follow(eye)
+        if h.owed[i] > 0 { h.coming[i] = .None; continue }
+        let of = q.every[i]
+        let part = number % of
+        // What it was aimed with stays until it is whole; only the eye moves on.
+        let k = if part == 0 { Drawing { from: aim, middle, part } } else if h.coming[i] is .Some(c) { c } else { continue }
+        // A part that was missed would leave a hole, so the map waits for its next beginning.
+        if part > 0 && k.part + 1 != part { h.coming[i] = .None; continue }
+        k.part = part
+        k.from.follow(eye)
+        h.coming[i] = .Some(k)
+        out.push(Throw { map: i, part, of, layer: h.spare[i], slot: i + 4, from: k.from })
+        if part + 1 == of {
+            h.maps[i] = k.from
+            h.aimed[i] = k.middle
+            let old = h.layers[i]
+            h.layers[i] = h.spare[i]
+            h.spare[i] = old
+        }
+    }
+    out
+}

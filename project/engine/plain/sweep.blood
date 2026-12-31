@@ -1,0 +1,100 @@
+/// The light behind a blade. No poses kept between pictures, so a replay can go straight to the middle of a swing.
+namespace plain
+
+/// Seconds between two places of the blade, how many of them, and how many strokes lead from one to the next.
+priv const APART: f32 = 0.015
+priv const PLACES: u64 = 7
+priv const STROKES_BETWEEN: u64 = 4
+/// The tip's speed at which light begins, and over how much more it grows to all of it, metres a second.
+priv const QUICK: f32 = 5.0
+priv const QUICKER: f32 = 4.0
+/// The line that the tip draws: metres wide, and how bright.
+priv const EDGE_WIDE: f32 = 0.055
+priv const EDGE_BRIGHT: f32 = 2.2
+
+/// One piece of the tip's line. A spark's round ends would shine twice where two pieces meet. These are cut straight, and over `*_soft`
+/// metres on both sides of a joint the one goes out as the other comes in, so together they are as bright there as anywhere.
+@derive(Copy)
+struct Stroke { at: kit.Vec3, tail: kit.Vec3, at_soft: f32, tail_soft: f32, at_fade: f32, tail_fade: f32, size: f32, light: kit.Vec3 }
+/// What the blade went over between two places, which lie so close that it is flat: `at` the newer one, `tail` the older. Two pieces side
+/// by side have two corners in common and never cover each other.
+@derive(Copy)
+struct Fan { at_hand: kit.Vec3, at_tip: kit.Vec3, tail_hand: kit.Vec3, tail_tip: kit.Vec3, at_fade: f32, tail_fade: f32, color: kit.Color }
+/// The light behind the blades of one picture.
+struct Trails { fans: Vec<Fan> = [], strokes: Vec<Stroke> = [] }
+
+/// Where the blade was in the last nine hundredths of a second, newest first. How fast the tip went is measured against the figure
+/// itself: running with a sword or turning round mustn't leave a trail.
+fn Cast.sweep(mut c: Cast, s: kit.Sweep, between: f32, mut out: Trails) {
+    if s.bright <= 0.0 { return }
+    let (near, far): (Vec<kit.Vec3>, Vec<kit.Vec3>) = (Vec.filled(PLACES, kit.Vec3 {}), Vec.filled(PLACES, kit.Vec3 {}))
+    // Every other place first: whoever stands or walks needs no more than these four poses.
+    let least = QUICK * APART
+    let quick = false
+    for i in [0u64, 2, 4, 6, 1, 3, 5] {
+        if i == 1 && !quick { return }
+        let .Some((place, turn)) = c.hand(s.by.before(i.to_f32() * APART), s.joint, false, between) else { return }
+        near[i] = place.plus(turn.apply(s.base))
+        far[i] = place.plus(turn.apply(s.tip))
+        if i >= 2 && i % 2 == 0 && far[i].far_from(far[i - 2]) > least { quick = true }
+    }
+    // What was drawn while the blade was quick stays and fades, also when the blade itself is slow by now.
+    let glow: Vec<f32> = []
+    for i in 0..PLACES {
+        let (a, b) = (if i > 0 { i - 1 } else { 0 }, std.num.min(i + 1, PLACES - 1))
+        let speed = (far[a].far_from(far[i]) + far[i].far_from(far[b])) / ((b - a).to_f32() * APART)
+        glow.push(kit.soft(QUICK, QUICK + QUICKER, speed))
+    }
+    if !glow.view_of().any({ g => g > 0.0 }) { return }
+    let bright = s.bright.clamp(0.0, 1000.0)
+    let (points, fades): (Vec<kit.Vec3>, Vec<f32>) = ([far[0]], [glow[0]])
+    let (hand, tip, fade) = (near[0], far[0], glow[0])
+    for i in 0..PLACES - 1 {
+        for j in 1..=STROKES_BETWEEN {
+            let t = j.to_f32() / STROKES_BETWEEN.to_f32()
+            let left = 1.0 - (i.to_f32() + t) / (PLACES - 1).to_f32()
+            let (to_hand, to_tip, to_fade) = (along_edge(near, i, t), along_edge(far, i, t), left * left * (glow[i] + (glow[i + 1] - glow[i]) * t))
+            if fade > 0.0 || to_fade > 0.0 { out.fans.push(Fan { at_hand: hand, at_tip: tip, tail_hand: to_hand, tail_tip: to_tip, at_fade: fade * bright, tail_fade: to_fade * bright, color: s.color }) }
+            hand = to_hand
+            tip = to_tip
+            fade = to_fade
+            // where a blade turns back or stands, a piece as short as this has no way of its own
+            if tip.far_from(points[points.len() - 1]) < 0.004 { continue }
+            points.push(tip)
+            fades.push(fade)
+        }
+    }
+    let light = s.color.light().times(bright * EDGE_BRIGHT)
+    let long = [points[i].far_from(points[i + 1]) for i in 0..points.len() - 1]
+    for i in 0..long.len() {
+        if fades[i] <= 0.0 && fades[i + 1] <= 0.0 { continue }
+        out.strokes.push(Stroke {
+            at: points[i], tail: points[i + 1], size: EDGE_WIDE, light, at_fade: fades[i], tail_fade: fades[i + 1]
+            at_soft: if i > 0 { long[i].min(long[i - 1]) * 0.5 } else { 0.0 }
+            tail_soft: if i + 1 < long.len() { long[i].min(long[i + 1]) * 0.5 } else { 0.0 }
+        })
+    }
+}
+
+/// As sprite.wgsl reads it: a sprite whose look is 3.
+fn stroke_bytes(mut b: std.bytes.Bytes, s: Stroke, eye: kit.Vec3) -> bool {
+    let (at, tail) = (s.at.minus(eye), s.tail.minus(eye))
+    put(mut b, [at.x, at.y, at.z, s.size, tail.x, tail.y, tail.z, s.tail_soft, s.light.x, s.light.y, s.light.z, s.at_soft, 3.0, s.at_fade, s.tail_fade, s.size])
+}
+
+/// The same for a piece of the fan, whose look is 4. The colour goes as one whole number, which an f32 holds to the last bit.
+fn fan_bytes(mut b: std.bytes.Bytes, s: Fan, eye: kit.Vec3) -> bool {
+    let (tip, tail, hand, last) = (s.at_tip.minus(eye), s.tail_tip.minus(eye), s.at_hand.minus(eye), s.tail_hand.minus(eye))
+    let color = s.color.r.to_f32() * 65536.0 + s.color.g.to_f32() * 256.0 + s.color.b.to_f32()
+    put(mut b, [tip.x, tip.y, tip.z, last.x, tail.x, tail.y, tail.z, last.y, hand.x, hand.y, hand.z, last.z, 4.0, s.at_fade, s.tail_fade, color])
+}
+
+/// A cubic through two neighbouring places, with the direction on either side taken from the places beside them.
+priv fn along_edge(path: [kit.Vec3], i: u64, t: f32) -> kit.Vec3 {
+    let (a, b) = (path[i], path[i + 1])
+    let from = if i > 0 { path[i - 1] } else { a.minus(b).times(3.0).plus(path[2]) }
+    let to = if i + 2 < path.len() { path[i + 2] } else { b.minus(a).times(3.0).plus(path[i - 1]) }
+    if a.far_from(b) < 0.00001 { return a }
+    let u = 1.0 - t
+    a.mix(b, t * t * (3.0 - 2.0 * t)).plus(b.minus(from).times(0.5 * t * u * u)).minus(to.minus(a).times(0.5 * u * t * t))
+}

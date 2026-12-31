@@ -1,0 +1,239 @@
+namespace game
+fn rz(a:f32)->kit.Turn {kit.turn_about(kit.vec3(0.0,0.0,1.0),a)}
+fn yaw(a:f32)->kit.Turn {kit.turn_about(kit.UP,a)}
+fn obj(mut p:kit.Picture,k:u32,at:kit.Vec3,r:kit.Turn,s:f32) {
+    p.add(kit.Thing {shape:.Model(k),at,turn:r,size:kit.vec3(s,s,s)})
+}
+fn link(mut p:kit.Picture,a:kit.Vec3,b:kit.Vec3,r:f32,c:u32) {
+    let v=b.minus(a)
+    let u=v.unit()
+    let t=if u.y< -0.999 {rz(3.14159)} else {kit.Turn {x:u.z,z:-u.x,w:1.0+u.y}.tidy()}
+    p.solid(kit.capsule(a.mix(b,0.5),r,v.length()+r*2.0).turned(t),kit.rgb(c))
+}
+fn tile(mut p:kit.Picture,x:f32,y:f32,z:f32,w:f32,h:f32,l:f32,c:u32) {
+    p.solid(kit.block(kit.vec3(x,y,z),kit.vec3(w,h,l)),kit.rgb(c))
+}
+fn v(x:f32,y:f32,z:f32)->kit.Vec3 {kit.vec3(x,y,z)}
+fn ray(mut p:kit.Picture,a:kit.Vec3,b:kit.Vec3,w:f32,c:u32) {
+ p.sprite(kit.Sprite {look:.Spark,at:a,tail:b,size:w,color:kit.rgb(c),bright:2.8})
+}
+fn orb(mut p:kit.Picture,a:kit.Vec3,w:f32,c:u32) {
+ p.add(kit.Thing {shape:.Ball,at:a,size:v(w,w,w),color:kit.rgb(c),glow:1.3})
+ p.sprite(kit.Sprite {at:a,tail:a,size:w*3.0,color:kit.rgb(c),bright:1.4,fade:0.55})
+}
+fn hoop(mut p:kit.Picture,a:kit.Vec3,r:f32,flat:bool,c:u32,w:f32) {
+ for j in 0..32 {
+  let b=j.to_f32()*0.19635
+  let d=b+0.19635
+  let x=v(b.cos()*r,if flat {0.0} else {r*b.sin()},if flat {r*b.sin()} else {0.0})
+  let y=v(d.cos()*r,if flat {0.0} else {r*d.sin()},if flat {r*d.sin()} else {0.0})
+  ray(mut p,a.plus(x),a.plus(y),w,c)
+ }
+}
+fn hero(mut p:kit.Picture,at:kit.Vec3,t:f32,angle:f32,run:f32,h:f32,armed:bool) {
+ let stride=(t*13.9).sin()*run
+ let root=at.plus(v(0.0,h+stride*stride*0.09,0.0))
+ let r=yaw(angle)
+ obj(mut p,0,root,r,1.0)
+ for d in [-1.0f32,1.0] {
+  let hip=root.plus(r.apply(v(d*0.131,0.99,0.0)))
+  let foot=at.plus(r.apply(v(d*0.173,0.113+h+run*0.273*(d*(t*13.9).cos()).max(0.0),d*(0.39*stride+0.18*h))))
+  let knee=hip.mix(foot,0.5).plus(r.apply(v(0.0,0.0,-0.104-h*0.124)))
+  link(mut p,hip,knee,0.125,0x203564)
+  link(mut p,knee,foot,0.101,0x15142E)
+  link(mut p,foot,foot.plus(r.apply(v(0.0,0.0,-0.181))),0.11,0x121326)
+  let shoulder=root.plus(r.apply(v(d*0.259,1.501,0.0)))
+  let fist=root.plus(r.apply(v(d*(0.378+h*0.237),1.031+0.143*stride*d+0.13*h,-0.182-d*stride*0.323)))
+  let elbow=shoulder.mix(fist,0.52).plus(r.apply(v(d*0.078,-0.088,0.119)))
+  link(mut p,shoulder,elbow,0.105,0x264688)
+  link(mut p,elbow,fist,0.087,0x19254C)
+  p.solid(kit.ball(fist,0.102),kit.rgb(0xD78A51))
+  if armed && d>0.0 {obj(mut p,13,fist,r.then(rz(-0.41)),0.63)}
+ }
+}
+fn dragon(mut p:kit.Picture,a:kit.Vec3,t:f32,s:f32) {
+ let k=0.26+0.42*(t*4.1).sin()
+ obj(mut p,4,a,yaw(3.14159),s)
+ for d in [-1.0f32,1.0] {
+  obj(mut p,if d<0.0 {5u32} else {6u32},a.plus(v(0.49*d,0.343,0.0).times(s)),yaw(3.14159).then(rz(d*k)),s)
+ }
+}
+fn avenue(mut p:kit.Picture,t:f32) {
+ tile(mut p,0.0,-0.16,-9.0,42.0,0.32,44.0,0x28304E)
+ for d in [-1.0f32,1.0] {
+  tile(mut p,d*4.22,0.03,-8.0,0.183,0.08,39.0,0xD69053)
+  tile(mut p,d*5.38,0.012,-8.0,1.991,0.251,39.0,0x606182)
+  for j in 0..7 {
+   let f=j.to_f32()
+   let z=6.8-5.38*f+(t*6.71)%5.38
+   obj(mut p,12,v(8.3*d,-1.0+1.94*(f*2.1+d).sin(),z),yaw(0.0),1.06)
+   tile(mut p,d*1.325,0.012,z,0.078,0.023,2.61,0xB1CDD9)
+   obj(mut p,7,v(5.162*d,2.6+0.32*(t+f).cos(),z),yaw(t),0.66)
+  }
+ }
+}
+fn particles(mut p:kit.Picture,t:f32,c:u32) {
+ for j in 0..52 {
+  let f=j.to_f32()
+  let a=v(8.2*(f*7.39+t*0.14).sin(),(f*3.618+t*0.52)%8.0,-4.0+7.0*(f*4.91).sin())
+  p.sprite(kit.Sprite {at:a,tail:a,size:0.078+0.043*(f+t).sin(),color:kit.rgb(c),bright:2.2})
+ }
+}
+fn scene(g:Play,mut p:kit.Picture) {
+ let t=g.ticks.to_f32()/60.0
+ let menu=g.state==.Menu
+ let gold=0xFFBD43u32
+ let teal=0x36FFE9u32
+ let red=0xFF2349u32
+ let night=0x161331u32
+ p.time=t
+ p.sky=kit.rgb(if g.stage==0 && !menu {0x362877} else {0x090827})
+ p.horizon=kit.rgb(if g.stage==0 {0xF37177} else {0x442D6F})
+ p.sun=v(-0.5,0.86,0.54)
+ p.sun_color=kit.rgb(if g.hit>19 {0xFF4444} else {0xFFE8D5})
+ p.shade=0.46
+ p.stars=0.99
+ p.exposure=1.27
+ p.bloom=0.37
+ let k=g.stage
+ let shake=if g.hit>19 {0.089*(t*82.0).sin()} else {0.0f32}
+ if menu {
+  p.camera=kit.camera(v(0.0,1.92,7.0),v(0.0,1.73,0.0),42.0)
+  avenue(mut p,0.0)
+  orb(mut p,v(3.2,4.59,-13.6),5.6,0xFF555F)
+  dragon(mut p,v(2.82,2.19+0.233*t.sin(),-5.6),t,0.826)
+  hero(mut p,v(-1.4,0.0,-0.29),t,3.39+0.097*t.sin(),0.0,0.0,true)
+  obj(mut p,3,v(0.236,0.12+0.07*(2.4*t).cos(),0.82),yaw(2.96+0.14*t.sin()),0.938)
+  hoop(mut p,v(0.236,0.06,0.82),1.027,true,gold,0.075)
+  p.lamp(v(1.43,1.43,2.31),kit.rgb(0xFFAB57),4.8,0.77)
+  particles(mut p,t,gold)
+  return
+ }
+ let u=pulse(g).min(1.0)
+ if k==0 {
+  p.camera=kit.camera(v(shake,5.79,10.3),v(0.0,1.08,-2.17),47.0)
+  avenue(mut p,t)
+  dragon(mut p,v(1.8*(t*1.56).sin(),3.12+0.34*t.sin(),-12.8),t,1.36)
+  let z=1.82-13.38*(1.0-u)
+  if g.clear==0 {
+   if leap(g) {
+    for j in 0..14 {
+     let x=j.to_f32()*0.62-4.03
+     orb(mut p,v(x,0.348+0.091*(x*2.1+t*15.0).sin(),z),0.67,red)
+     ray(mut p,v(x,0.09,z),v(x+0.18,0.93+0.19*(x+t*16.0).sin(),z),0.42,gold)
+    }
+   } else {
+    for d in [-2.65f32,0.0,2.65] {
+     if (target(g)-d).abs()<0.33 {
+      obj(mut p,7,v(d,1.12,z),yaw(t),1.23)
+      hoop(mut p,v(d,0.08,z),0.87,true,teal,0.125)
+      ray(mut p,v(d,0.08,z),v(d,0.08,2.34),0.07,teal)
+      p.lamp(v(d,1.11,z),kit.rgb(gold),3.6,1.0)
+     } else {
+      orb(mut p,v(d,0.816,z),1.35,red)
+      for j in 0..5 {
+       let f=j.to_f32()
+       ray(mut p,v(d+0.51*(f*3.8+t).sin(),0.821+0.36*f.cos(),z),v(d,1.326,z-1.32-0.36*f),0.375,0xFF5228)
+      }
+     }
+    }
+   }
+  }
+  hero(mut p,v(g.x,0.0,1.82),t,0.0,1.0,lift(g),true)
+ } else if k==1 {
+  p.camera=kit.camera(v(0.0,14.81,7.11),v(0.0,0.0,0.0),45.0)
+  tile(mut p,0.0,-0.15,0.0,25.0,0.3,25.0,0x341E43)
+  tile(mut p,0.0,-0.013,0.0,11.1,0.06,8.66,0x63456C)
+  for d in [-1.0f32,1.0] {
+   tile(mut p,5.47*d,0.036,0.0,0.088,0.047,8.64,gold)
+   tile(mut p,0.0,0.036,4.19*d,10.98,0.047,0.09,gold)
+   for j in 0..3 {
+    let a=j.to_f32()*5.05-5.05
+    obj(mut p,8,v(d*6.712,0.0,a),yaw(1.571*d),1.0)
+    if d>0.0 {obj(mut p,8,v(a,0.0,-6.361),yaw(3.142),1.0)}
+   }
+  }
+  obj(mut p,2,v(0.0,0.0,-5.18),yaw(3.14),1.0)
+  let loc=goal(g)
+  hoop(mut p,loc.plus(v(0.0,0.093,0.0)),0.814,true,teal,0.16)
+  obj(mut p,10,loc.plus(v(0.0,0.91+0.218*(t*4.0).sin(),0.0)),yaw(t*2.7),1.5)
+  p.lamp(loc.plus(v(0.0,1.41,0.0)),kit.rgb(teal),3.5,1.56)
+  for j in 0..3u32 {
+   let a=book(g,j)
+   obj(mut p,9,a,rz((t*8.0).sin()*0.5),1.34)
+   hoop(mut p,v(a.x,0.084,a.z),0.651,true,red,0.084)
+  }
+  hero(mut p,v(g.x,0.04,g.z),t,g.turn,g.motion,lift(g),false)
+ } else if k==2 {
+  p.camera=kit.camera(v(0.0,3.62,10.46),v(0.0,1.72,0.0),39.0)
+  tile(mut p,0.0,-0.2,0.0,37.0,0.4,32.0,0x303056)
+  orb(mut p,v(-3.41,5.5,-14.0),4.31,0xFFD394)
+  for d in [-1.0f32,1.0] {
+   for j in 0..6 {
+    let z=2.0-3.01*j.to_f32()
+    link(mut p,v(d*5.93,-0.59,z),v(d*5.93,7.6,z),0.41,0x887FA2)
+    tile(mut p,d*5.93,0.32,z,1.25,0.651,1.25,0xB6A5B3)
+    obj(mut p,7,v(4.83*d,2.02+0.18*(t+z).sin(),z),yaw(t),0.69)
+   }
+   obj(mut p,1,v(3.38*d,0.0,-3.51),yaw(3.14+0.42*d),0.94)
+  }
+  obj(mut p,1,v(0.0,0.0,-1.731),yaw(3.14+t.sin()*0.12),1.283)
+  for j in 0..3u32 {
+   let x=3.0*(j.to_f32()-1.0)
+   let on=g.lit>0 && g.note==j
+   let c=[0x36FFE9u32,0xFFBD43,0xFF71BC][j.to_u64()]
+   let a=v(x,if on {1.93} else {1.43},1.71)
+   hoop(mut p,v(x,0.074,1.28),0.923,true,c,0.116)
+   orb(mut p,a,if on {1.074} else {0.45},c)
+   if on {hoop(mut p,a,0.72+0.025*(22.0-g.lit.to_f32()),false,c,0.079)}
+   p.sign(kit.Sign {at:v(x,0.842,2.83),wide:1.566,high:0.481,text:if j==0 {"LEFT"} else if j==1 {"SPACE"} else {"RIGHT"},color:kit.rgb(c),back:.Some(kit.rgb(night)),glow:0.61})
+  }
+  particles(mut p,t,gold)
+ } else if k==3 {
+  p.camera=kit.camera(v(0.0,0.0,10.4),v(0.0,0.0,-1.0),45.0)
+  p.nebula=0.72
+  for j in 0..13 {
+   let f=j.to_f32()
+   let z=3.0-3.671*f+(t*8.0)%3.671
+   for l in 0..10 {
+    let a=l.to_f32()*0.628+f*0.271+t*0.436
+    let x=7.31*a.cos()
+    let y=5.4*a.sin()
+    ray(mut p,v(x,y,z),v(x,y,z-1.76),0.095,if l%2==0 {0x984AFF} else {0x399CFF})
+   }
+  }
+  let a=v(target(g),altitude(g),-15.0*(1.0-u))
+  let good=v(g.x-a.x,g.z-a.y,0.0).length()<1.16
+  hoop(mut p,a,1.16,false,if good {teal} else {gold},0.193)
+  hoop(mut p,a,1.36,false,gold,0.051)
+  hoop(mut p,v(a.x,a.y,0.0),1.16,false,if good {teal} else {gold},0.074)
+  obj(mut p,10,v(g.x,g.z,0.0),yaw(3.142).then(rz(g.turn)),0.992)
+  for d in [-1.0f32,1.0] {ray(mut p,v(g.x+d*0.28,g.z-0.351,0.0),v(g.x+d*0.341,g.z-0.741,0.6),0.094,teal)}
+ } else {
+  p.camera=kit.camera(v(0.33*(t*0.46).sin(),2.08,5.32),v(0.0,1.48,0.0),39.0)
+  tile(mut p,0.0,1.0,-4.0,22.0,16.0,0.61,0x53254E)
+  for d in [-1.0f32,1.0] {
+   obj(mut p,8,v(5.43*d,-0.19,-2.873),yaw(3.14),1.0)
+   obj(mut p,7,v(d*2.36,2.21+0.158*(t*1.5).sin(),-1.071),yaw(t),0.86)
+   tile(mut p,0.0,0.319,d*0.886,4.0,0.13,0.13,gold)
+   for j in 0..11 {tile(mut p,0.372*j.to_f32()-1.86,-0.039,d*0.886,0.06,0.73,0.06,0xF3BF90)}
+  }
+  dragon(mut p,v(1.47,3.36,-3.07),0.0,0.353)
+  let a=v(0.32*(t*1.54).sin(),1.62+0.05*(t*3.0).sin(),0.0)
+  obj(mut p,11,a,yaw(3.14159).then(rz(0.45+0.129*t.sin())),1.61)
+  obj(mut p,3,a.plus(v(0.09,-0.633,0.55)),yaw(3.09).then(rz(-0.11)),0.381)
+  hoop(mut p,a,1.08+0.51*(1.0-u),false,if (u-center(g)).abs()<width(g) {gold} else {teal},0.056)
+  particles(mut p,t,gold)
+  p.lamp(v(0.0,1.5,1.2),kit.rgb(0xFFC883),3.12,0.63)
+ }
+
+ if g.flash>0 && k!=2 {
+  let o=if k==0 {v(g.x,1.12,1.82)} else if k==1 {v(g.x,1.1,g.z)} else if k==3 {v(g.x,g.z,0.0)} else {v(0.0,1.51,0.0)}
+  let b=1.0-g.flash.to_f32()/23.0
+  for j in 0..18 {
+   let f=j.to_f32()*2.4
+   let e=v(f.cos(),f.sin(),(f*1.4).sin()*0.69)
+   ray(mut p,o.plus(e.times(0.65+1.46*b)),o.plus(e.times(1.09+1.24*b)),0.086*(1.0-b),if j%2==0 {teal} else {gold})
+  }
+ }
+}

@@ -1,0 +1,5 @@
+/// The parts games are made of, as pure numbers: no graphics, no files, no clock. See README.md.
+Package {
+    name: "kit"
+    caps: []
+}

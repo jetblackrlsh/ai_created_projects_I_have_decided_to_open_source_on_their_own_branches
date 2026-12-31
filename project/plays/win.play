@@ -1,0 +1,171 @@
+# Written by orc play --auto
+seed 1
+level medium
+hold begin 1
+wait 1
+hold begin 1
+wait 12
+hold left 1
+wait 101
+hold right 1
+wait 19
+hold right 1
+wait 139
+hold act 1
+wait 34
+hold left 1
+wait 92
+hold left 1
+wait 89
+hold right 1
+wait 135
+hold act 1
+wait 34
+hold right 1
+wait 80
+hold left 1
+wait 19
+hold left 1
+wait 57
+hold right 1
+wait 19
+hold right 1
+wait 91
+hold act 1
+wait 34
+hold left 1
+wait 68
+hold left 1
+wait 93
+hold act 1
+wait 59
+hold act 1
+wait 34
+hold right 1
+wait 19
+hold right 1
+wait 115
+hold begin 1
+hold left+up+act 1
+hold left+up 41
+hold left 2
+hold right 57
+hold right+act 1
+hold right 6
+hold right+down 10
+hold down 34
+hold down+act 1
+hold down 10
+hold left+down 11
+hold left 63
+hold right+up 35
+hold right+up+act 1
+hold right+up 49
+hold right 3
+hold left+down 27
+hold left+down+act 1
+hold left+down 14
+hold left 34
+hold right+down+act 1
+hold right+down 42
+hold right 33
+hold left+up 44
+hold up 21
+wait 91
+hold begin 1
+wait 187
+hold act 1
+wait 16
+hold left 1
+wait 16
+hold right 1
+wait 221
+hold act 1
+wait 16
+hold right 1
+wait 16
+hold left 1
+wait 16
+hold act 1
+wait 272
+hold left 1
+wait 16
+hold right 1
+wait 16
+hold act 1
+wait 16
+hold act 1
+wait 16
+hold left 1
+wait 306
+hold right 1
+wait 16
+hold right 1
+wait 16
+hold left 1
+wait 16
+hold act 1
+wait 16
+hold right 1
+wait 16
+hold left 1
+wait 91
+hold begin 1
+hold left+up 15
+hold left 13
+wait 100
+hold right+down 30
+hold right 26
+wait 68
+hold left+up 15
+hold left 13
+wait 92
+hold up 19
+wait 97
+hold left+down 19
+hold left 9
+wait 84
+hold right+down 19
+hold right 9
+wait 80
+hold up 34
+wait 70
+hold right+down 15
+hold right 13
+wait 72
+hold left+down 17
+hold left 39
+wait 40
+hold right+up 34
+hold right 22
+wait 36
+hold left+down 17
+hold left 11
+wait 60
+hold down 15
+wait 69
+hold left+up 28
+hold up 6
+wait 137
+hold begin 1
+wait 68
+hold act 1
+wait 88
+hold act 1
+wait 48
+hold act 1
+wait 63
+hold act 1
+wait 75
+hold act 1
+wait 45
+hold act 1
+wait 51
+hold act 1
+wait 90
+expect state = won
+expect level = 5
+expect wave = 7
+expect score >= 18000
+expect sound.whisper = 1
+expect reel = 6

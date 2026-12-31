@@ -1,0 +1,22 @@
+seed 1
+level medium
+hold arcade 1
+wait 1
+hold begin 1
+wait 418
+expect state = lost
+expect hp = 0
+expect sound.hit = 4
+hold retry 1
+expect state = playing
+expect wave = 0
+expect hp = 4
+hold left 1
+wait 102
+expect wave = 1
+hold pause 1
+wait 120
+expect wave = 1
+expect hp = 4
+hold title 1
+expect state = menu

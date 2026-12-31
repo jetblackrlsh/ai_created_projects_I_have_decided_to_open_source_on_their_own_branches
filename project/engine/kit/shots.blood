@@ -1,0 +1,610 @@
+/// Camera shot queue: poses with cut or glide, smooth paths through keys, and jump-free hand-back to the game's camera.
+///
+///     let director = kit.shots()
+///     director.play([
+///         kit.shot_cut("wide", kit.vec3(0.0, 12.0, 20.0), kit.Vec3 {}, 48.0, 90),
+///         kit.shot_home("in", [
+///             kit.shot_key(0, kit.vec3(-8.0, 6.0, 12.0), kit.Vec3 {}, 55.0),
+///             kit.shot_key(90, kit.vec3(0.0, 3.0, 6.0), kit.vec3(0.0, 1.0, 0.0), 50.0),
+///         ], 45),
+///     ])
+///     // every step, after the game's own camera (`eye.step`):
+///     let _ = director.step(eye.seen(1.0), hero.at)
+///     // skip on a key, gliding back over 21 steps:
+///     if i.pressed(SKIP) { director.skip(21) }
+///     // in `draw`:
+///     p.camera = director.seen(eye.seen(p.between), p.between, p.calm)
+///
+/// Shots and glides take no solids and go through walls: indoors, cut (`out: 0`, `skip(0)`).
+namespace kit
+
+/// One keyframe of a shot: where the lens stands, what it looks at, its up direction, and its lens in degrees.
+@derive(Copy, Eq, Show)
+pub struct ShotKey {
+    /// Step within the shot (60 steps are one second). Of several keys at the same step the last one counts.
+    pub at: u32 = 0
+    pub eye: Vec3
+    pub aim: Vec3
+    /// Camera up direction. For a shot looking straight down (overhead), hand back with a cut (`out: 0`) or set `up`
+    /// along the game camera's horizontal view so the roll does not spin on hand-back.
+    pub up: Vec3 = UP
+    /// Vertical field of view in degrees (50 is usual), as `kit.camera` takes.
+    pub lens: f32 = 50.0
+    pub near: f32 = 0.1
+    pub aside: f32 = 0.0
+}
+
+pub fn shot_key(at: u32, eye: Vec3, aim: Vec3, lens: f32) -> ShotKey { ShotKey { at, eye, aim, lens } }
+
+/// Turns an existing `Camera` into a `ShotKey` aimed `aim_far` metres ahead along its view.
+pub fn shot_key_of(at: u32, c: Camera, aim_far: f32) -> ShotKey {
+    ShotKey {
+        at
+        eye: c.at
+        aim: c.at.plus(c.ahead.times(aim_far.max(0.1)))
+        up: c.up
+        lens: c.lens / degrees(1.0)
+        near: c.near
+        aside: c.aside
+    }
+}
+
+/// One camera take in a queue.
+@derive(Eq, Show)
+pub struct Shot {
+    pub name: str = ""
+    /// Keyframes of the shot. 1 key holds still; 2+ keys follow a smooth path through all keys.
+    /// A shot without keys is left out.
+    pub keys: Vec<ShotKey>
+    /// Total length in steps (60 steps are one second).
+    pub long: u32 = 60
+    /// Steps to glide smoothly from the previous shot or game camera into this shot. 0 = clean cut.
+    /// More than `long` counts as `long`.
+    pub glide_in: u32 = 0
+    /// Steps to glide back into the game's camera when this shot ends with nothing queued. 0 = cut.
+    pub out: u32 = 0
+    /// Steps before this shot's end over which it melts into the game's live camera, ending right on it.
+    pub land: u32 = 0
+    /// Zero end velocity at the last key (for takes that come to rest).
+    pub stop: bool = false
+    /// Zero velocity at both ends (used by `shot_glide`).
+    pub ease_ends: bool = false
+    /// Keep the last pose when the shot finishes instead of handing back, until `skip` or `clear`.
+    pub hold: bool = false
+}
+
+/// A still shot that cuts in and holds for `long` steps. Set `.out` or `.glide_in` on the result if desired.
+pub fn shot_cut(name: str, eye: Vec3, aim: Vec3, lens: f32, long: u32) -> Shot {
+    Shot { name: name.clone(), keys: [shot_key(0, eye, aim, lens)], long: std.num.max(long, 1) }
+}
+
+/// A smooth ease-in-out glide between two poses over `long` steps.
+pub fn shot_glide(name: str, from: ShotKey, to: ShotKey, long: u32) -> Shot {
+    let steps = std.num.max(long, 1)
+    Shot {
+        name: name.clone()
+        keys: [ShotKey { at: 0, ..from }, ShotKey { at: steps, ..to }]
+        long: steps
+        stop: true
+        ease_ends: true
+    }
+}
+
+/// A smooth path through all keys, hitting each on its step and cutting on the move at the end.
+pub fn shot_path(name: str, keys: [ShotKey]) -> Shot {
+    let sorted = shot_sort_keys(keys)
+    let long = if sorted.is_empty() { 1 } else { std.num.max(sorted[sorted.len() - 1].at, 1) }
+    Shot { name: name.clone(), keys: sorted, long }
+}
+
+/// A final take that comes to rest at its last key (`stop: true`) and melts into the game's live camera over its last `land` steps.
+pub fn shot_home(name: str, keys: [ShotKey], land: u32) -> Shot {
+    let sh = shot_path(name, keys)
+    Shot { stop: true, land, ..sh }
+}
+
+/// Internal camera pose with lens in radians.
+@derive(Copy, Eq, Show)
+priv struct ShotPose {
+    at: Vec3 = Vec3 {}
+    aim: Vec3 = AHEAD
+    up: Vec3 = UP
+    lens: f32 = 0.87266463
+    near: f32 = 0.1
+    aside: f32 = 0.0
+}
+
+priv fn shot_clamp(x: f32, lo: f32, hi: f32) -> f32 {
+    if x.is_finite() { x.clamp(lo, hi) } else { x }
+}
+
+priv fn shot_near(x: f32) -> f32 {
+    if x.is_finite() { x.max(0.001) } else { x }
+}
+
+priv fn shot_cam_finite(c: Camera) -> bool {
+    c.at.is_finite() && c.ahead.is_finite() && c.up.is_finite() && c.lens.is_finite() && c.near.is_finite() && c.aside.is_finite()
+}
+
+/// Extracts camera roll in radians relative to its level frame (0 for any level camera, whatever its pitch).
+/// Returns `.None` near straight up or down, where no level right exists.
+priv fn shot_roll_of(way: Vec3, up: Vec3) -> Option<f32> {
+    let ahead = way.unit_or(Vec3 {})
+    let right = ahead.cross(UP)
+    let rl = right.length()
+    if rl < 0.01 { return .None }
+    let level_right = right.times(1.0 / rl)
+    let level_up = level_right.cross(ahead)
+    let (s, c) = (up.dot(level_right), up.dot(level_up))
+    if s * s + c * c < 0.000001 { return .None }
+    .Some(std.f32.atan2(s, c))
+}
+
+/// Mixes `up` by each pose's scalar roll around its level frame, so level or slightly rolled cameras never lean or jump
+/// across a threshold while orbiting. Falls back to vector mixing near straight up or down.
+priv fn shot_mix_up(d0: Vec3, up0: Vec3, d1: Vec3, up1: Vec3, d_out: Vec3, k: f32) -> Vec3 {
+    if !(d0.is_finite() && up0.is_finite() && d1.is_finite() && up1.is_finite() && d_out.is_finite()) {
+        return up0.mix(up1, k)
+    }
+    if shot_roll_of(d0, up0) is .Some(r0) {
+        if shot_roll_of(d1, up1) is .Some(r1) {
+            let ahead = d_out.unit_or(Vec3 {})
+            let right = ahead.cross(UP)
+            let rl = right.length()
+            if ahead.length() > 0.5 && rl >= 0.01 {
+                let level_right = right.times(1.0 / rl)
+                let level_up = level_right.cross(ahead)
+                let r = r0 + turn_between(r0, r1) * k
+                return level_up.times(r.cos()).plus(level_right.times(r.sin()))
+            }
+        }
+    }
+    let up_mix = up0.mix(up1, k)
+    if up_mix.is_finite() { up_mix.unit_or(up1) } else { up_mix }
+}
+
+priv fn shot_pose_of(k: ShotKey) -> ShotPose {
+    let up = if k.up.is_finite() { k.up.unit_or(UP) } else { k.up }
+    ShotPose {
+        at: k.eye
+        aim: k.aim
+        up
+        lens: shot_clamp(degrees(k.lens), 0.02, 3.0)
+        near: shot_near(k.near)
+        aside: shot_clamp(k.aside, -0.95, 0.95)
+    }
+}
+
+priv fn ShotPose.camera(p: ShotPose) -> Camera {
+    // Non-finite places, aims, ups and lens values stay non-finite so `Picture.mend` reports them instead of hiding them.
+    let way = p.aim.minus(p.at)
+    let ahead = if way.is_finite() { way.unit_or(AHEAD) } else { way }
+    let up_in = if p.up.is_finite() { p.up.unit_or(UP) } else { p.up }
+    let up = if ahead.is_finite() && up_in.is_finite() {
+        let right = ahead.cross(up_in).unit_or(ahead.cross(UP).unit_or(RIGHT))
+        right.cross(ahead).unit_or(UP)
+    } else {
+        up_in
+    }
+    Camera {
+        at: p.at
+        ahead
+        up
+        lens: shot_clamp(p.lens, 0.02, 3.0)
+        near: shot_near(p.near)
+        aside: shot_clamp(p.aside, -0.95, 0.95)
+    }
+}
+
+/// Picks a stable horizontal orbit side (-1 or +1) when two poses look in opposing directions, or 0 when straight-line mixing is safe.
+priv fn shot_pick_orbit(a: ShotPose, b: ShotPose) -> f32 {
+    if !(a.at.is_finite() && a.aim.is_finite() && b.at.is_finite() && b.aim.is_finite()) { return 0.0 }
+    let (d0, d1) = (a.aim.minus(a.at), b.aim.minus(b.at))
+    let (l0, l1) = (d0.length(), d1.length())
+    let (r0, r1) = ((d0.x * d0.x + d0.z * d0.z).sqrt(), (d1.x * d1.x + d1.z * d1.z).sqrt())
+    if !(l0 > 0.001 && l1 > 0.001 && r0 > l0 * 0.1 && r1 > l1 * 0.1) { return 0.0 }
+    let dot_h = (d0.x * d1.x + d0.z * d1.z) / (r0 * r1)
+    if dot_h >= 0.5 { return 0.0 }
+    let delta = turn_between(std.f32.atan2(d0.x, d0.z), std.f32.atan2(d1.x, d1.z))
+    if delta.abs() > 3.13 || delta < 0.0 { -1.0 } else { 1.0 }
+}
+
+/// Blends two poses, orbiting smoothly around the subject (or panning in place) whenever views oppose so the camera never flies over the anchor or rolls 180 degrees.
+priv fn shot_blend_poses(a: ShotPose, b: ShotPose, w: f32, orbit_sign: f32) -> ShotPose {
+    let k = w.clamp(0.0, 1.0)
+    if k >= 1.0 && a.at.is_finite() && a.aim.is_finite() && a.up.is_finite() && a.lens.is_finite() && a.near.is_finite() && a.aside.is_finite() {
+        return b
+    }
+    let (at, aim) = if a.at.is_finite() && a.aim.is_finite() && b.at.is_finite() && b.aim.is_finite() {
+        let (d0, d1) = (a.aim.minus(a.at), b.aim.minus(b.at))
+        let (l0, l1) = (d0.length(), d1.length())
+        let (r0, r1) = ((d0.x * d0.x + d0.z * d0.z).sqrt(), (d1.x * d1.x + d1.z * d1.z).sqrt())
+        let dot_h = if l0 > 0.001 && l1 > 0.001 && r0 > l0 * 0.1 && r1 > l1 * 0.1 {
+            ((d0.x * d1.x + d0.z * d1.z) / (r0 * r1)).clamp(-1.0, 1.0)
+        } else {
+            1.0
+        }
+        if dot_h < 0.5 {
+            let orbit_k = soft(0.0, 1.0, (0.5 - dot_h) / 0.5)
+            let ang0 = std.f32.atan2(d0.x, d0.z)
+            let ang1 = std.f32.atan2(d1.x, d1.z)
+            let delta = turn_between(ang0, ang1)
+            if orbit_sign < 0.0 && delta > 0.0 { delta -= std.f32.TAU }
+            else if orbit_sign > 0.0 && delta < 0.0 { delta += std.f32.TAU }
+            let r = r0 + (r1 - r0) * k
+            let ang = ang0 + delta * k
+            let dir_orb = vec3(r * ang.sin(), d0.y + (d1.y - d0.y) * k, r * ang.cos())
+            let dir = d0.mix(d1, k).mix(dir_orb, orbit_k)
+            // Orbit eye around aim when cameras are on opposite sides of a subject; pan aim around eye when turning in place.
+            let at_sep = a.at.far_from(b.at)
+            let aim_sep = a.aim.far_from(b.aim)
+            let pv = soft(0.0, 1.0, (at_sep / (at_sep + aim_sep + 0.0001) - 0.25) / 0.5)
+            let pivot = a.at.mix(a.aim, pv).mix(b.at.mix(b.aim, pv), k)
+            (pivot.minus(dir.times(pv)), pivot.plus(dir.times(1.0 - pv)))
+        } else {
+            (a.at.mix(b.at, k), a.aim.mix(b.aim, k))
+        }
+    } else {
+        (a.at.mix(b.at, k), a.aim.mix(b.aim, k))
+    }
+    let up = shot_mix_up(a.aim.minus(a.at), a.up, b.aim.minus(b.at), b.up, aim.minus(at), k)
+    ShotPose {
+        at
+        aim
+        up
+        lens: a.lens + (b.lens - a.lens) * k
+        near: a.near + (b.near - a.near) * k
+        aside: a.aside + (b.aside - a.aside) * k
+    }
+}
+
+/// The game's camera as a pose, aimed as far ahead as `from`'s aim lies, so an opposite-side hand-back orbits around the subject
+/// instead of passing through it.
+priv fn shot_cam_target(from: ShotPose, cam: Camera) -> ShotPose {
+    let proj = from.aim.minus(cam.at).dot(cam.ahead)
+    let far = from.at.far_from(from.aim)
+    let d = if proj.is_finite() && proj > 0.5 { proj } else if far.is_finite() { far.max(1.0) } else { 1.0 }
+    let up = if cam.up.is_finite() { cam.up.unit_or(UP) } else { cam.up }
+    ShotPose { at: cam.at, aim: cam.at.plus(cam.ahead.times(d)), up, lens: cam.lens, near: cam.near, aside: cam.aside }
+}
+
+/// Melts a shot pose into the game's live camera, orbiting smoothly when the two views oppose across the subject.
+priv fn shot_blend_to_cam(from: ShotPose, cam: Camera, w: f32, orbit_sign: f32) -> ShotPose {
+    shot_blend_poses(from, shot_cam_target(from, cam), w, orbit_sign)
+}
+
+/// By step, each step once: the path divides by the steps between two keys.
+priv fn shot_sort_keys(keys: [ShotKey]) -> Vec<ShotKey> {
+    let sorted: Vec<ShotKey> = []
+    for i in 0..keys.len() {
+        let again = false
+        for j in (i + 1)..keys.len() { if keys[j].at == keys[i].at { again = true } }
+        if !again { sorted.push(keys[i]) }
+    }
+    sorted.sort_by { (a: ShotKey, b: ShotKey) -> std.Ordering => a.at.cmp(b.at) }
+    sorted
+}
+
+priv fn shot_clean(sh: Shot) -> Shot {
+    let sorted = shot_sort_keys(sh.keys)
+    let long = std.num.max(sh.long, 1)
+    Shot { keys: sorted, long, glide_in: std.num.min(sh.glide_in, long), ..sh.clone() }
+}
+
+priv fn shot_tangent(keys: [ShotKey], i: u64, stop: bool, ease_ends: bool, is_eye: bool) -> Vec3 {
+    let last = keys.len() - 1
+    if (stop && i == last) || (ease_ends && (i == 0 || i == last)) { return Vec3 {} }
+    let a = keys[if i > 0 { i - 1 } else { 0 }]
+    let b = keys[if i < last { i + 1 } else { last }]
+    let dt = (b.at - a.at).to_f32()
+    let pa = if is_eye { a.eye } else { a.aim }
+    let pb = if is_eye { b.eye } else { b.aim }
+    pb.minus(pa).times(1.0 / dt)
+}
+
+priv fn shot_curve(keys: [ShotKey], i: u64, u: f32, h: f32, stop: bool, ease_ends: bool, is_eye: bool) -> Vec3 {
+    let (u2, u3) = (u * u, u * u * u)
+    let ma = shot_tangent(keys, i, stop, ease_ends, is_eye)
+    let mb = shot_tangent(keys, i + 1, stop, ease_ends, is_eye)
+    let p0 = if is_eye { keys[i].eye } else { keys[i].aim }
+    let p1 = if is_eye { keys[i + 1].eye } else { keys[i + 1].aim }
+    p0.times(2.0 * u3 - 3.0 * u2 + 1.0)
+        .plus(ma.times((u3 - 2.0 * u2 + u) * h))
+        .plus(p1.times(-2.0 * u3 + 3.0 * u2))
+        .plus(mb.times((u3 - u2) * h))
+}
+
+priv fn shot_eval(sh: Shot, t_f: f32) -> ShotPose {
+    if sh.keys.is_empty() { return ShotPose {} }
+    let last = sh.keys.len() - 1
+    if t_f <= sh.keys[0].at.to_f32() { return shot_pose_of(sh.keys[0]) }
+    if t_f >= sh.keys[last].at.to_f32() { return shot_pose_of(sh.keys[last]) }
+    let i: u64 = 0
+    while i + 1 < last && t_f > sh.keys[i + 1].at.to_f32() { i += 1 }
+    let (a, b) = (sh.keys[i], sh.keys[i + 1])
+    let h = (b.at - a.at).to_f32()
+    let u = ((t_f - a.at.to_f32()) / h).clamp(0.0, 1.0)
+    let e = soft(0.0, 1.0, u)
+    let at = shot_curve(sh.keys, i, u, h, sh.stop, sh.ease_ends, true)
+    let aim = shot_curve(sh.keys, i, u, h, sh.stop, sh.ease_ends, false)
+    ShotPose {
+        at
+        aim
+        up: shot_mix_up(a.aim.minus(a.eye), a.up, b.aim.minus(b.eye), b.up, aim.minus(at), e)
+        lens: shot_clamp(degrees(a.lens + (b.lens - a.lens) * e), 0.02, 3.0)
+        near: shot_near(a.near + (b.near - a.near) * e)
+        aside: shot_clamp(a.aside + (b.aside - a.aside) * e, -0.95, 0.95)
+    }
+}
+
+/// Queue and hand-back controller layered over the game's own camera.
+pub struct Shots {
+    /// When false, `play` and `push` do nothing and active shots stop at once.
+    pub enabled: bool = true
+    priv current: Option<Shot> = .None
+    priv queue: Vec<Shot> = []
+    priv t: u32 = 0
+    priv drawn: bool = false
+    priv held_end: bool = false
+    priv entry: Option<ShotPose> = .None
+    priv glide: u32 = 0
+    priv glide_len: u32 = 0
+    priv orbit_sign: f32 = 0.0
+    priv land_sign: f32 = 0.0
+    /// Last shot pose relative to `anchor`, so hand-back tracks a moving subject.
+    priv from: ShotPose = ShotPose {}
+    priv has_last: bool = false
+    priv last_world: ShotPose = ShotPose {}
+    priv last_anchor: Vec3 = Vec3 {}
+    priv last_game: Option<Camera> = .None
+    priv before: Camera = Camera { at: Vec3 {} }
+    priv now: Camera = Camera { at: Vec3 {} }
+    priv owned: bool = false
+    priv handoff_step: bool = false
+}
+
+pub fn shots() -> Shots { Shots {} }
+
+/// Replaces any active or queued shots with `list`.
+pub fn Shots.play(mut s: Shots, list: [Shot]) {
+    let shown: Vec<Shot> = [shot_clean(sh) for sh in list if !sh.keys.is_empty()]
+    if s.glide_len > 0 && s.has_last {
+        let (last_w, last_a) = (s.last_world, s.last_anchor)
+        s.remember(last_w, last_a)
+    }
+    s.current = .None
+    s.queue.clear()
+    s.t = 0
+    s.drawn = false
+    s.held_end = false
+    s.glide = 0
+    s.glide_len = 0
+    s.handoff_step = false
+    if !s.enabled || shown.is_empty() {
+        s.owned = false
+        s.has_last = false
+        return
+    }
+    s.current = .Some(shown[0].clone())
+    for i in 1..shown.len() { s.queue.push(shown[i].clone()) }
+}
+
+/// Appends one shot to the queue, starting it immediately if idle.
+pub fn Shots.push(mut s: Shots, shot: Shot) {
+    if !s.enabled || shot.keys.is_empty() { return }
+    if s.current.is_none() { s.play([shot.clone()]) } else { s.queue.push(shot_clean(shot)) }
+}
+
+/// Ends the active shot and drops everything queued, gliding back to the game's camera over `out` steps (0 = cut).
+pub fn Shots.skip(mut s: Shots, out: u32) {
+    s.queue.clear()
+    if s.current.is_some() {
+        s.current = .None
+        s.held_end = false
+        s.orbit_sign = 0.0
+        if out > 0 && (s.drawn || s.has_last) {
+            s.glide = 0
+            s.glide_len = out
+        } else {
+            s.glide = 0
+            s.glide_len = 0
+            s.owned = false
+            s.handoff_step = false
+            s.has_last = false
+        }
+        s.drawn = false
+    } else if out == 0 && s.glide_len > 0 {
+        s.glide = 0
+        s.glide_len = 0
+        s.owned = false
+        s.handoff_step = false
+        s.has_last = false
+    }
+}
+
+/// Forgets every shot and glide immediately (new round or reset).
+pub fn Shots.clear(mut s: Shots) {
+    s.current = .None
+    s.queue.clear()
+    s.drawn = false
+    s.held_end = false
+    s.glide = 0
+    s.glide_len = 0
+    s.has_last = false
+    s.last_game = .None
+    s.owned = false
+    s.handoff_step = false
+}
+
+/// True while a shot or a hand-back glide owns the camera.
+pub fn Shots.active(s: Shots) -> bool { s.current.is_some() || s.glide_len > 0 }
+/// True while gliding back to the game's camera.
+pub fn Shots.gliding(s: Shots) -> bool { s.current.is_none() && s.glide_len > 0 }
+/// True while sitting on the last pose of a `hold: true` shot.
+pub fn Shots.holding(s: Shots) -> bool { s.held_end }
+
+/// Name of the shot on screen, `"glide"` during hand-back, or `""` when idle.
+pub fn Shots.name(s: Shots) -> str {
+    if s.current is .Some(sh) { sh.name.clone() }
+    else if s.glide_len > 0 { "glide" }
+    else { "" }
+}
+
+/// Steps left until queued shots stop moving (a held last pose counts as 0; during hand-back, remaining glide steps).
+pub fn Shots.left(s: Shots) -> u32 {
+    if s.current is .Some(sh) {
+        let own = if sh.hold && s.t >= sh.long { 0 } else if sh.long > s.t { sh.long - s.t } else { 0 }
+        let total = own
+        for q in s.queue { total += q.long }
+        return total
+    }
+    if s.glide_len > s.glide { s.glide_len - s.glide } else { 0 }
+}
+
+priv fn Shots.remember(mut s: Shots, pose: ShotPose, anchor: Vec3) {
+    s.from = ShotPose { at: pose.at.minus(anchor), aim: pose.aim.minus(anchor), ..pose }
+    s.last_world = pose
+    s.last_anchor = anchor
+    s.has_last = true
+}
+
+priv fn Shots.pop_next(mut s: Shots) -> Option<Shot> {
+    if s.queue.is_empty() { return .None }
+    let first = s.queue[0].clone()
+    let rest: Vec<Shot> = []
+    for i in 1..s.queue.len() { rest.push(s.queue[i].clone()) }
+    s.queue = rest
+    .Some(first)
+}
+
+/// Advances one step. Call right after the game's own camera (`eye.step`).
+/// `game_cam`: the game camera for this step (`eye.seen(1.0)`).
+/// `anchor`: moving subject position (or `Vec3 {}` when world-fixed) so hand-back glides with the subject.
+/// Returns true while a shot or hand-back glide owns the camera.
+pub fn Shots.step(mut s: Shots, game_cam: Camera, anchor: Vec3) -> bool {
+    if !s.enabled { s.clear() }
+    s.handoff_step = false
+
+    // Finish or advance the current shot when it has reached its end.
+    let done_info: Option<(u32, bool, u32, u32)> = if s.current is .Some(sh) { .Some((sh.long, sh.hold, sh.land, sh.out)) } else { .None }
+    if done_info is .Some((done_long, done_hold, done_land, done_out)) {
+        if s.drawn && s.t >= done_long {
+            let next = s.pop_next()
+            if next is .Some(n) {
+                s.current = .Some(n)
+                s.drawn = false
+                s.held_end = false
+            } else if done_hold {
+                s.held_end = true
+            } else {
+                s.current = .None
+                s.orbit_sign = 0.0
+                s.glide = 0
+                s.glide_len = if done_land == 0 { done_out } else { 0 }
+                s.drawn = false
+            }
+        }
+    }
+
+    let active_sh: Option<Shot> = if s.current is .Some(sh) { .Some(sh.clone()) } else { .None }
+    if active_sh is .Some(sh) {
+        let first_step = !s.drawn
+        if first_step {
+            s.orbit_sign = 0.0
+            s.land_sign = 0.0
+            if sh.glide_in > 0 {
+                let target0 = shot_eval(sh, 0.0)
+                let (start_pose, start_cam) = if s.has_last {
+                    (s.last_world, s.now)
+                } else {
+                    // Begin from the previous step's game camera (where the last picture ended), not this step's.
+                    let origin = s.last_game ?? game_cam
+                    (shot_cam_target(target0, origin), origin)
+                }
+                s.entry = .Some(start_pose)
+                s.before = start_cam
+                s.orbit_sign = shot_pick_orbit(start_pose, shot_eval(sh, sh.glide_in.to_f32()))
+            } else {
+                // On a cut, start sub-step interpolation from the new shot's opening pose, never the previous camera.
+                s.before = shot_eval(sh, 0.0).camera()
+            }
+            s.t = 1
+        } else {
+            s.before = s.now
+            if s.t < sh.long { s.t += 1 }
+        }
+
+        let pose = shot_eval(sh, s.t.to_f32())
+        if sh.glide_in > 0 && s.t < sh.glide_in {
+            if s.entry is .Some(ep) {
+                if s.orbit_sign == 0.0 { s.orbit_sign = shot_pick_orbit(ep, pose) }
+                pose = shot_blend_poses(ep, pose, soft(0.0, 1.0, s.t.to_f32() / sh.glide_in.to_f32()), s.orbit_sign)
+            }
+        }
+        if sh.land > 0 {
+            let span = std.num.min(sh.land, sh.long)
+            let land_start = sh.long - span
+            if s.t > land_start {
+                let w = soft(0.0, 1.0, (s.t - land_start).to_f32() / span.to_f32())
+                if s.land_sign == 0.0 { s.land_sign = shot_pick_orbit(pose, shot_cam_target(pose, game_cam)) }
+                pose = shot_blend_to_cam(pose, game_cam, w, s.land_sign)
+            }
+        }
+
+        s.now = pose.camera()
+        s.drawn = true
+        s.owned = true
+        s.remember(pose, anchor)
+        s.last_game = .Some(game_cam)
+        return true
+    }
+
+    if s.glide_len > 0 {
+        s.before = s.now
+        s.glide += 1
+        let w = soft(0.0, 1.0, s.glide.to_f32() / s.glide_len.to_f32())
+        let from_pose = ShotPose { at: anchor.plus(s.from.at), aim: anchor.plus(s.from.aim), ..s.from }
+        if s.glide >= s.glide_len {
+            s.now = game_cam
+            s.glide = 0
+            s.glide_len = 0
+            s.owned = false
+            s.has_last = false
+            s.handoff_step = true
+            s.last_game = .Some(game_cam)
+            return false
+        }
+        if s.orbit_sign == 0.0 { s.orbit_sign = shot_pick_orbit(from_pose, shot_cam_target(from_pose, game_cam)) }
+        let pose = shot_blend_to_cam(from_pose, game_cam, w, s.orbit_sign)
+        s.now = pose.camera()
+        s.last_world = pose
+        s.last_anchor = anchor
+        s.last_game = .Some(game_cam)
+        s.has_last = true
+        s.owned = true
+        return true
+    }
+
+    s.owned = false
+    s.has_last = false
+    s.last_game = .Some(game_cam)
+    false
+}
+
+/// The camera to assign to `p.camera` in `draw`. Returns `game_cam` unchanged when no shot or hand-back is active.
+/// `calm` is `p.calm`: for a player who wants less motion each shot stands still where it would end, and every glide is a cut.
+/// The steps don't change.
+pub fn Shots.seen(s: Shots, game_cam: Camera, between: f32, calm: bool) -> Camera {
+    if calm { return if s.current is .Some(sh) { shot_eval(sh, sh.long.to_f32()).camera() } else { game_cam } }
+    let k = if between.is_finite() { between.clamp(0.0, 1.0) } else { 1.0 }
+    if s.owned || s.handoff_step {
+        if !shot_cam_finite(s.now) { return s.now }
+        if k == 0.0 && !shot_cam_finite(s.before) { return s.before }
+        return s.before.mix(s.now, k)
+    }
+    // If a shot was queued in `start` before the first `step`, show its opening frame instead of flashing `game_cam`.
+    if s.current is .Some(sh) {
+        if sh.glide_in == 0 { return shot_eval(sh, 0.0).camera() }
+    }
+    game_cam
+}

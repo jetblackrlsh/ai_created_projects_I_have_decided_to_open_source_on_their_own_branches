@@ -1,0 +1,106 @@
+/// Makes a hit felt: for a moment everything stands still, and the camera shakes. What is pressed meanwhile isn't lost.
+///
+///     hit: kit.Impact = kit.Impact.new()                  // in the struct `Play`
+///
+///     let .Some(i) = g.hit.step(i) else { return }     // first in every `step`: `.None` while all stands still
+///     if struck { g.hit.lands(1.0) }                   // where a blow lands: 0.3 a light one, 1 a heavy one
+///
+///     let eye = g.eye.seen(g.hit.between(p))           // in `draw`, for a camera that follows
+///     p.camera = g.hit.seen(eye, mut p)                // before anything that moves
+///
+/// `p.time` goes on, so sparks and smoke fly on while the figures stand. That is what makes the hit.
+namespace kit
+
+@derive(Copy, Eq, Show)
+pub struct Impact {
+    /// How much the camera shakes: 1 as made, 0 not at all, for people who feel sick from it.
+    pub shakes: f32 = 1.0
+    /// Steps for which all still stands.
+    priv still: u32 = 0
+    /// Whether the last step stood still. `step` sets it for hits. A game with other pauses can set it from its clock after every step.
+    pub stood: bool = false
+    /// How hard it was, how long the shake lasts, and how many steps of it are gone.
+    priv hard: f32 = 0.0
+    priv long: u32 = 0
+    priv gone: u32 = 0
+    /// What was held in the last step the game saw. None before its first: then what the host says counts, or a key that began a new game would
+    /// be pressed once more in it.
+    priv gave: Option<u32> = .None
+    /// What was newly pressed while all stood still, and how the mouse turned.
+    priv pressed: u32 = 0
+    priv look_x: f32 = 0.0
+    priv look_y: f32 = 0.0
+    priv wheel: f32 = 0.0
+}
+
+/// A fresh game starts without a stop, a shake or any keys kept.
+pub fn Impact.new() -> Impact { Impact {} }
+
+/// No hit stops the game for longer than this, steps.
+priv const MOST_STILL: u32 = 8
+/// So many steps the shake goes on after the stop: a quarter of a second.
+priv const SHAKES_ON: u32 = 15
+/// How far it goes at most, as a part of the picture's height.
+priv const SHAKE: f32 = 0.008
+
+/// Something was hit. 0.3 is a light blow, 1 a heavy one, 1.5 the end of a great opponent. Of several in one step the hardest counts.
+pub fn Impact.lands(mut h: Impact, hard: f32) {
+    if !(hard > 0.0) { return }
+    let hard = hard.min(1.5)
+    let still = std.num.min((2.0 + 4.0 * hard).round().to_u32(), MOST_STILL)
+    h.still = std.num.max(h.still, still)
+    // a light blow doesn't end the shake of a heavy one
+    if hard < h.left() { return }
+    h.hard = hard
+    h.long = still + SHAKES_ON
+    h.gone = 0
+}
+/// How much of the shake is left.
+priv fn Impact.left(h: Impact) -> f32 {
+    if h.gone >= h.long { return 0.0 }
+    let k = 1.0 - h.gone.to_f32() / h.long.to_f32()
+    h.hard * k * k
+}
+
+/// First in every step. `.None`: nothing goes on, leave the step. Else what the step has to go by: with all that was pressed meanwhile, as if it
+/// were pressed now.
+pub fn Impact.step(mut h: Impact, i: Input) -> Option<Input> {
+    if h.gone < h.long { h.gone += 1 }
+    if h.still > 0 {
+        h.still -= 1
+        h.stood = true
+        if h.gave.is_none() { h.gave = .Some(i.before) }
+        h.pressed |= i.now.held & (i.before ^ std.u32.MAX)
+        h.look_x += i.now.look_x
+        h.look_y += i.now.look_y
+        h.wheel += i.now.wheel
+        return .None
+    }
+    h.stood = false
+    let held = i.now.held | h.pressed
+    let before = (h.gave ?? i.before) & (h.pressed ^ std.u32.MAX)
+    let now = Moves { held, look_x: i.now.look_x + h.look_x, look_y: i.now.look_y + h.look_y, wheel: i.now.wheel + h.wheel, ..i.now }
+    h.gave = .Some(held)
+    h.pressed = 0
+    h.look_x = 0.0
+    h.look_y = 0.0
+    h.wheel = 0.0
+    .Some(Input { now, before })
+}
+
+/// Use this instead of `p.between` for a moving camera. By the time `seen` holds the picture the camera is already in place.
+pub fn Impact.between(h: Impact, p: Picture) -> f32 { if h.stood { 1.0 } else { p.between } }
+
+/// The camera as it shakes. Call it before anything that moves is drawn: while all stands still it also holds the picture at the last step, or
+/// everything would tremble between that step and the one before. It holds it for a player who wants less motion, too, and only the shake is left out.
+pub fn Impact.seen(h: Impact, camera: Camera, mut p: Picture) -> Camera {
+    p.between = h.between(p)
+    if p.calm { return camera }
+    let left = h.left() * (if h.shakes.is_finite() { h.shakes.clamp(0.0, 3.0) } else { 1.0 })
+    if left <= 0.0 { return camera }
+    // by an angle and not by metres: so it is the same from near and from far, and through every lens
+    let much = SHAKE * camera.lens * left
+    let t = h.gone.to_f32() + p.between
+    let turn = turn_about(camera.up, (t * 1.9).sin() * much).then(turn_about(camera.right(), (t * 2.7 + 0.8).sin() * much))
+    Camera { ahead: turn.apply(camera.ahead), up: turn.apply(camera.up), ..camera }
+}

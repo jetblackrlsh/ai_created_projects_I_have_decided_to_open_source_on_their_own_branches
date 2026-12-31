@@ -1,0 +1,55 @@
+namespace game
+test "retry restores the bank before the failed stage" {
+ let g=Play {state:.Lost,stage:3,points:1234,bank:783,hp:0}
+ reset(mut g)
+ assert g.stage==3
+ assert g.points==783
+ assert g.hp==4
+}
+test "jumping at impact is late" {
+ let g=Play {stage:0,wave:2,phase:95}
+ let s=kit.Sound.new(registered())
+ playstep(mut g,kit.Input {now:kit.Moves {held:kit.holding([4])}},mut s)
+ assert g.hp==3
+}
+test "jumping twelve ticks before contact clears the wall" {
+ let g=Play {stage:0,wave:2,phase:95,jump:37}
+ let s=kit.Sound.new(registered())
+ playstep(mut g,kit.Input {},mut s)
+ assert g.wave==3
+}
+test "flying just outside the gate costs one heart" {
+ let g=Play {stage:3,x:-1.47,z:1.3,phase:127}
+ let s=kit.Sound.new(registered())
+ playstep(mut g,kit.Input {},mut s)
+ assert g.hp==3
+}
+test "a misplayed note resets the phrase only" {
+ let g=Play {stage:2,wave:1,phase:240,pos:1}
+ let s=kit.Sound.new(registered())
+ playstep(mut g,kit.Input {now:kit.Moves {held:kit.holding([0])}},mut s)
+ assert g.hp==3
+ assert g.pos==0
+ assert g.wave==1
+}
+test "offbeat taps do not advance the ending" {
+ let g=Play {stage:4,phase:12}
+ let s=kit.Sound.new(registered())
+ playstep(mut g,kit.Input {now:kit.Moves {held:kit.holding([4])}},mut s)
+ assert g.hp==3
+ assert g.wave==0
+}
+test "holding a note does not play twice" {
+ let g=Play {stage:2,phase:182}
+ let s=kit.Sound.new(registered())
+ let a=kit.holding([4])
+ playstep(mut g,kit.Input {now:kit.Moves {held:a},before:a},mut s)
+ assert g.pos==0
+}
+test "holding calm is not a second heartbeat" {
+ let g=Play {stage:4,phase:66}
+ let s=kit.Sound.new(registered())
+ let a=kit.holding([4])
+ playstep(mut g,kit.Input {now:kit.Moves {held:a},before:a},mut s)
+ assert g.wave==0
+}

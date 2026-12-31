@@ -1,0 +1,35 @@
+/// Places that notice who comes and who goes: a finish, a lava pool, a lamp's reach.
+///
+///     let finish = kit.zone(kit.block(kit.vec3(0.0, 1.0, -30.0), kit.vec3(4.0, 2.0, 1.0)))
+///     // every step, for everybody who counts; 0 is a number you choose for the player
+///     match finish.look(0, hero.body()) { .Entered => win(), .Inside | .Left | .Outside => {} }
+namespace kit
+
+@derive(Copy, Eq, Show)
+pub enum Visit { Outside, Entered, Inside, Left }
+
+pub struct Zone {
+    /// May move and turn, like any other solid.
+    pub solid: Solid
+    priv inside: Vec<u64>
+}
+
+pub fn zone(solid: Solid) -> Zone { Zone { solid, inside: [] } }
+
+/// Asks about one visitor, once a step. `Entered` and `Left` come exactly once for each visit.
+pub fn Zone.look(mut z: Zone, who: u64, body: Solid) -> Visit {
+    let now = z.solid.touches(body)
+    if z.inside.contains(who) {
+        if now { return .Inside }
+        z.inside.retain { x => x != who }
+        return .Left
+    }
+    if !now { return .Outside }
+    z.inside.push(who)
+    .Entered
+}
+/// How many are inside, as of their last `look`.
+pub fn Zone.count(z: Zone) -> u64 { z.inside.len() }
+pub fn Zone.has(z: Zone, who: u64) -> bool { z.inside.contains(who) }
+/// Forgets somebody who is gone from the game, without a `Left`.
+pub fn Zone.forget(mut z: Zone, who: u64) { z.inside.retain { x => x != who } }

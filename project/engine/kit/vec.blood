@@ -1,0 +1,124 @@
+/// Places and directions, in metres. Up is +y, ahead is -z, right is +x.
+///
+///     let up_there = kit.vec3(0.0, 2.0, -5.0)       // two metres up, five ahead
+///     let way = up_there.minus(eye).unit()
+///
+/// Blood has no `+` for structs: write `a.plus(b)`, `a.minus(b)`, `a.times(2.0)`.
+namespace kit
+
+@derive(Copy, Eq, Show)
+pub struct Vec3 { pub x: f32 = 0.0, pub y: f32 = 0.0, pub z: f32 = 0.0 }
+
+pub const UP: Vec3 = Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+pub const AHEAD: Vec3 = Vec3 { x: 0.0, y: 0.0, z: -1.0 }
+pub const RIGHT: Vec3 = Vec3 { x: 1.0, y: 0.0, z: 0.0 }
+
+@inline
+pub fn vec3(x: f32, y: f32, z: f32) -> Vec3 { Vec3 { x, y, z } }
+@inline
+pub fn Vec3.plus(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z } }
+@inline
+pub fn Vec3.minus(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
+@inline
+pub fn Vec3.times(a: Vec3, k: f32) -> Vec3 { Vec3 { x: a.x * k, y: a.y * k, z: a.z * k } }
+/// Each part by its own: for sizes.
+@inline
+pub fn Vec3.stretched(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.x * b.x, y: a.y * b.y, z: a.z * b.z } }
+@inline
+pub fn Vec3.dot(a: Vec3, b: Vec3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+/// Right-handed: `RIGHT.cross(AHEAD)` is `UP`.
+@inline
+pub fn Vec3.cross(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x }
+}
+pub fn Vec3.length(a: Vec3) -> f32 {
+    let l = a.dot(a).sqrt()
+    // the squares of something huge don't fit, the length still does
+    if l == std.f32.INFINITY && a.is_finite() { a.times(1.0e-20).length() * 1.0e20 } else { l }
+}
+pub fn Vec3.far_from(a: Vec3, b: Vec3) -> f32 { a.minus(b).length() }
+/// The same direction, one metre long. Nothing (all 0) for something too short to have a direction.
+pub fn Vec3.unit(a: Vec3) -> Vec3 { a.unit_or(Vec3 {}) }
+/// The same, with a direction of your own for something too short.
+pub fn Vec3.unit_or(a: Vec3, other: Vec3) -> Vec3 {
+    let l = a.length()
+    if l > 0.000001 { a.times(1.0 / l) } else { other }
+}
+/// Without its height: for walking and turning.
+@inline
+pub fn Vec3.level(a: Vec3) -> Vec3 { Vec3 { x: a.x, y: 0.0, z: a.z } }
+/// From `a` (0) to `b` (1).
+pub fn Vec3.mix(a: Vec3, b: Vec3, k: f32) -> Vec3 { a.plus(b.minus(a).times(k)) }
+/// No longer than `most`.
+pub fn Vec3.at_most(a: Vec3, most: f32) -> Vec3 {
+    let l = a.length()
+    if l > most { a.times(most / l) } else { a }
+}
+/// Moves towards `b`, by `most` metres and never past it.
+pub fn Vec3.towards(a: Vec3, b: Vec3, most: f32) -> Vec3 { a.plus(b.minus(a).at_most(most)) }
+/// Turned about the vertical by `yaw`, radians. Positive turns left, seen from above against the clock.
+pub fn Vec3.turned(a: Vec3, yaw: f32) -> Vec3 {
+    let (s, c) = (yaw.sin(), yaw.cos())
+    Vec3 { x: a.x * c + a.z * s, y: a.y, z: a.z * c - a.x * s }
+}
+pub fn Vec3.is_finite(a: Vec3) -> bool { a.x.is_finite() && a.y.is_finite() && a.z.is_finite() }
+
+/// The way somebody looks: `yaw` 0 is ahead (-z), positive turns left; `tilt` positive is up. Radians.
+pub fn way_of(yaw: f32, tilt: f32) -> Vec3 {
+    Vec3 { x: -yaw.sin() * tilt.cos(), y: tilt.sin(), z: -yaw.cos() * tilt.cos() }
+}
+/// The yaw that looks along `way`. 0 for straight up or down.
+pub fn yaw_of(way: Vec3) -> f32 {
+    if way.x == 0.0 && way.z == 0.0 { 0.0 } else { std.f32.atan2(-way.x, -way.z) }
+}
+/// The short way round from one yaw to another, between -pi and pi.
+pub fn turn_between(from: f32, to: f32) -> f32 {
+    let d = std.f32.rem_euclid(to - from, std.f32.TAU)
+    if d > std.f32.PI { d - std.f32.TAU } else { d }
+}
+/// From one yaw to another by the short way, by `most` radians and never past it.
+pub fn turn_towards(from: f32, to: f32, most: f32) -> f32 { from + std.f32.clamp(turn_between(from, to), -most, most) }
+
+/// Degrees to radians, for numbers that a person writes.
+pub fn degrees(d: f32) -> f32 { d * 0.017453292 }
+
+/// Goes smoothly from 0 at `from` to 1 at `to`, with a soft start and end (also works when `from > to`).
+/// Non-finite inputs give 0; when `from == to`, returns 0 before `from` and 1 at or past `from`.
+pub fn soft(from: f32, to: f32, x: f32) -> f32 {
+    if !(from.is_finite() && to.is_finite() && x.is_finite()) { return 0.0 }
+    let (a, b, v) = (from.to_f64(), to.to_f64(), x.to_f64())
+    if a == b { return if v < a { 0.0 } else { 1.0 } }
+    let t = ((v - a) / (b - a)).clamp(0.0, 1.0)
+    (t * t * (3.0 - 2.0 * t)).to_f32()
+}
+
+/// How something is turned in space, for whatever doesn't stand upright: a ship, a rolling ball.
+@derive(Copy, Eq, Show)
+pub struct Turn { pub x: f32 = 0.0, pub y: f32 = 0.0, pub z: f32 = 0.0, pub w: f32 = 1.0 }
+
+/// `angle` radians about `axis` (one metre long), against the clock when the axis points at you.
+pub fn turn_about(axis: Vec3, angle: f32) -> Turn {
+    let (s, c) = ((angle * 0.5).sin(), (angle * 0.5).cos())
+    Turn { x: axis.x * s, y: axis.y * s, z: axis.z * s, w: c }
+}
+/// First `a`, then `b`, both about the world's axes.
+pub fn Turn.then(a: Turn, b: Turn) -> Turn {
+    Turn {
+        x: b.w * a.x + b.x * a.w + b.y * a.z - b.z * a.y
+        y: b.w * a.y - b.x * a.z + b.y * a.w + b.z * a.x
+        z: b.w * a.z + b.x * a.y - b.y * a.x + b.z * a.w
+        w: b.w * a.w - b.x * a.x - b.y * a.y - b.z * a.z
+    }
+}
+/// Many turns after each other lose their length a little: do this once a step.
+pub fn Turn.tidy(a: Turn) -> Turn {
+    let l = (a.x * a.x + a.y * a.y + a.z * a.z + a.w * a.w).sqrt()
+    if l > 0.000001 { Turn { x: a.x / l, y: a.y / l, z: a.z / l, w: a.w / l } } else { Turn {} }
+}
+/// The turn that undoes it.
+pub fn Turn.back(a: Turn) -> Turn { Turn { x: -a.x, y: -a.y, z: -a.z, w: a.w } }
+pub fn Turn.apply(a: Turn, v: Vec3) -> Vec3 {
+    let q = Vec3 { x: a.x, y: a.y, z: a.z }
+    let t = q.cross(v).times(2.0)
+    v.plus(t.times(a.w)).plus(q.cross(t))
+}

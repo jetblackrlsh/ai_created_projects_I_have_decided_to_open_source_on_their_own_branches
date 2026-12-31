@@ -1,0 +1,110 @@
+[
+  {
+    "src": "../../../dry.wav",
+    "out": "dry.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "0.725351"
+        }
+      ],
+      "format": {
+        "duration": "0.725351"
+      }
+    }
+  },
+  {
+    "src": "../../../snap.wav",
+    "out": "snap.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "1.088005"
+        }
+      ],
+      "format": {
+        "duration": "1.088005"
+      }
+    }
+  },
+  {
+    "src": "../../../elvish.wav",
+    "out": "elvish.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "1.088005"
+        }
+      ],
+      "format": {
+        "duration": "1.088005"
+      }
+    }
+  },
+  {
+    "src": "../../../thanks.wav",
+    "out": "thanks.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "1.024014"
+        }
+      ],
+      "format": {
+        "duration": "1.024014"
+      }
+    }
+  },
+  {
+    "src": "../../../whisper.wav",
+    "out": "whisper.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "1.667800"
+        }
+      ],
+      "format": {
+        "duration": "1.667800"
+      }
+    }
+  },
+  {
+    "src": "../../../restart.wav",
+    "out": "restart.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "0.960000"
+        }
+      ],
+      "format": {
+        "duration": "0.960000"
+      }
+    }
+  }
+]

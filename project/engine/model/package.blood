@@ -1,0 +1,6 @@
+/// Character and prop models: the .glb loader, clip sampling and blending, and skinning.
+/// No drawing code. The buffers it returns go to the graphics card as they are; types.blood says what is in them.
+Package {
+    name: "model"
+    caps: []
+}
