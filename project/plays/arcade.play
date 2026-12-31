@@ -1,0 +1,12 @@
+seed 1
+level medium
+hold arcade 1
+wait 2
+expect reel = 0
+hold begin 1
+hold left 30
+wait 110
+expect hp = 4
+expect chain = 1
+hold title 1
+expect state = menu

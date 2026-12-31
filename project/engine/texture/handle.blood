@@ -1,0 +1,27 @@
+/// A finished texture that JavaScript reads in pieces, so that WebAssembly never holds it twice.
+/// Its memory never shrinks, which makes a second 85 MB copy permanent. For a browser worker:
+/// `open`, make an ArrayBuffer of `size`, `read` it full a megabyte at a time, `close`.
+namespace texture
+
+priv struct Finished { bytes: Vec<u8> }
+
+pub fn open(job: [u8]) -> u64 { std.hot.box_new(Finished { bytes: run_job(job) }) }
+
+pub fn size(handle: u64) -> u32 {
+    let f = std.hot.box_take<Finished>(handle)
+    let n = f.bytes.len().to_u32()
+    std.hot.box_put(handle, move f)
+    n
+}
+
+/// Copies from `offset` on, as much as fits, and returns how much that was.
+pub fn read(handle: u64, offset: u32, mut out: [u8]) -> u32 {
+    let f = std.hot.box_take<Finished>(handle)
+    let from = std.num.min(offset.to_u64(), f.bytes.len())
+    let n = std.num.min(out.len(), f.bytes.len() - from)
+    let _ = std.slice.copy_bytes(mut out, f.bytes[from..from + n])
+    std.hot.box_put(handle, move f)
+    n.to_u32()
+}
+
+pub fn close(handle: u64) { std.hot.box_drop<Finished>(handle) }

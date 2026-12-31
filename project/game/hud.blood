@@ -1,0 +1,52 @@
+namespace game
+fn hud(g:Play,mut w:kit.Words) {
+ let dark=kit.rgb(0x0A0A1C)
+ let gold=kit.rgb(0xFFBE50)
+ let white=kit.rgb(0xFFF6E5)
+ let ice=kit.rgb(0x50FFE2)
+ let red=kit.rgb(0xFF4960)
+ let n=g.stage+1
+ let name=if n==1 {"THE CALL"} else if n==2 {"FLAMING SWORD"} else if n==3 {"SOUL DRAIN"} else {"LAST PRAYER"}
+ if g.state==.Menu {
+  w.box(.Top,0.0,0.0,140.0,17.8,0.0,dark.faded(0.89))
+  w.text(.Top,0.0,1.6,2.3,gold,"W H A T    P O W E R S")
+  w.text(.Top,0.0,4.9,9.0,white,"THE BLADE")
+  w.box(.Top,0.0,17.5,48.0,0.46,0.0,gold)
+  w.box(.Top,0.0,80.0,49.0,8.1,0.12,gold)
+  w.text(.Top,0.0,81.55,3.7,dark,"ENTER    /    STORY")
+  w.box(.Top,0.0,89.4,49.0,5.7,0.11,dark)
+  w.text(.Top,0.0,90.4,2.55,white,"Q    /    ARCADE   +   NO FILMS")
+  return
+ }
+ let count=total(g.stage)
+ if g.ready || g.state!=.Playing {
+  let lost=g.state==.Lost
+  let won=g.state==.Won
+  w.box(.Top,0.0,20.0,92.0,57.0,0.4,dark.faded(0.96))
+  w.box(.Top,0.0,20.0,92.0,0.58,0.0,if lost {red} else {gold})
+  w.text(.Top,0.0,24.0,3.0,ice,"0${n}   /   04       +       ${g.points} PTS")
+  w.text(.Top,0.0,30.0,6.6,gold,if won {"AMEN"} else if lost {"LIGHT FADES"} else {name})
+  w.text(.Top,0.0,42.0,3.02,white,if won {"The people are safe. Your prayer was heard."} else if lost {"${name}   /   ${g.wave} OF ${count}"} else if n==1 {"Answer the prayers. Catch the golden lights."} else if n==2 {"Match the pink lane. Hold SPACE to parry."} else if n==3 {"Avoid red lanes. Catch gold in its lane."} else {"Micheal kneels. Guide the fallen sword."})
+  w.text(.Top,0.0,48.4,2.92,white,if won {"Four trials complete.   ${g.points} points"} else if lost {"Restart this act with ${g.bank} banked points."} else if n==1 {"A / D or arrows    Move left and right"} else if n==2 {"Tap J to fly over a red wall on cue."} else if n==3 {"J to clear walls. Watch the drain warning."} else {"A / D to aim. Tap SPACE when the bar turns gold."})
+  w.text(.Top,0.0,71.0,2.18,white,if won {"ENTER    PLAY AGAIN"} else {"T    MAIN MENU         M    SOUND"})
+  w.box(.Top,0.0,60.0,56.0,8.0,0.22,gold)
+  w.text(.Top,0.0,61.45,3.7,dark,if won {"T   /   MAIN MENU"} else if lost {"ENTER    /    RETRY"} else {"ENTER    /    BEGIN"})
+  return
+ }
+ w.box(.Top,0.0,1.9,94.0,10.2,0.22,dark.faded(0.93))
+ w.text(.Top,0.0,2.85,3.1,white,"0${n}   /   ${name}       ${g.wave} / ${count}       ${g.points} PTS")
+ for j in 0..4u32 {w.box(.Top,-40.0+5.0*j.to_f32(),8.0,4.2,2.14,0.22,if g.hp>j {red} else {kit.rgb(0x482339)})}
+ w.bar(.Top,1.0,8.0,30.0,1.8,g.wave.to_f32()/count.to_f32(),gold)
+ w.text(.Top,31.0,7.45,2.46,ice,"CHAIN  x${g.chain}")
+ let a=beat(g)
+ let lane=if goal(g)< -1.0 {"LEFT"} else if goal(g)>1.0 {"RIGHT"} else {"CENTER"}
+ let now=g.phase+24>=a
+ let jump=sweep(g)
+ let signal=if g.clear>0 {"ACT CLEAR"} else if g.hit>0 {"HIT    -1"} else if g.flash>0 {if g.perfect {"PERFECT"} else {"GOOD"}} else if jump {if g.phase+36>=a {"J    /    FLY NOW"} else {"RED WALL    /    READY"}} else if dodge(g) {"AVOID    /    ${lane}"} else if n==4 {if now {"SPACE    /    PRAY!"} else {"AIM    /    ${lane}"}} else if parry(g) {"PARRY    /    ${lane}"} else {"CATCH    /    ${lane}"}
+ let accent=if g.hit>0 {red} else if g.flash>0 {ice} else if dodge(g) {red} else if now || jump && g.phase+36>=a {gold} else {ice}
+ w.box(.Top,0.0,82.7,61.0,8.45,0.18,dark)
+ w.text(.Top,0.0,83.7,3.63,accent,signal)
+ w.bar(.Top,0.0,89.6,57.0,0.82,(g.phase.to_f32()/a.to_f32()).min(1.0),accent)
+ w.box(.Top,0.0,92.1,87.0,5.45,0.15,dark)
+ w.text(.Top,0.0,93.29,2.36,white,if n==1 {"A / D    MOVE       R    RETRY       T    MENU"} else if n==2 {"A / D    MOVE     SPACE    PARRY     J    FLY     R    RETRY"} else if n==3 {"A / D    DODGE        J    FLY        R    RETRY"} else {"A / D    AIM       SPACE    PRAY       R    RETRY"})
+}

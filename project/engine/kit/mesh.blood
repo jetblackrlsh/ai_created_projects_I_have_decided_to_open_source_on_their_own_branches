@@ -1,0 +1,125 @@
+/// Shapes as triangles. Each of the four is one metre in every direction, with its middle at 0, so what stretches it
+/// is simply its size. Triangles run against the clock seen from outside.
+///
+/// An own shape:
+///
+///     let m = kit.Mesh.new()
+///     m.triangle(a, b, c)          // flat, its front where a, b, c run against the clock
+///     m.quad(a, b, c, d)
+namespace kit
+
+/// For the graphics card as it is: 24 bytes a corner, place then normal.
+pub struct Mesh {
+    pub corners: Vec<[f32; 6]>
+    pub indices: Vec<u32>
+    /// A colour for each corner as light, 0 to 1, times the thing's own. Empty: all white.
+    pub paints: Vec<Vec3> = []
+    /// How the wind takes each corner of a thing with `sway`: bend, loose, cluster, flutter (wind.blood). Empty: not at all.
+    pub winds: Vec<[f32; 4]> = []
+}
+
+pub fn Mesh.new() -> Mesh { Mesh { corners: [], indices: [] } }
+pub fn Mesh.triangles(m: Mesh) -> u64 { m.indices.len() / 3 }
+
+/// Adds a corner and gives its number.
+pub fn Mesh.corner(mut m: Mesh, at: Vec3, normal: Vec3) -> u32 {
+    m.corners.push([at.x, at.y, at.z, normal.x, normal.y, normal.z])
+    if !m.paints.is_empty() { m.paints.push(vec3(1.0, 1.0, 1.0)) }
+    (m.corners.len() - 1).to_u32()
+}
+/// The same with a colour of its own, as light: `kit.rgb(0x4F7233).light()`. The corners before it are white.
+pub fn Mesh.painted(mut m: Mesh, at: Vec3, normal: Vec3, light: Vec3) -> u32 {
+    while m.paints.len() < m.corners.len() { m.paints.push(vec3(1.0, 1.0, 1.0)) }
+    m.corners.push([at.x, at.y, at.z, normal.x, normal.y, normal.z])
+    m.paints.push(light)
+    (m.corners.len() - 1).to_u32()
+}
+/// How the wind takes the corner with this number. `bend`, 0 to 1: how far it goes along when all of the plant leans, 0 at the ground.
+/// `loose`, 0 to 1: how much it swings with its `cluster`, a number below 64 for each twig or blade. `flutter`, 0 to 1: tips of leaves.
+pub fn Mesh.blown(mut m: Mesh, corner: u32, bend: f32, loose: f32, cluster: u32, flutter: f32) {
+    while m.winds.len() < m.corners.len() { m.winds.push([0.0, 0.0, 0.0, 0.0]) }
+    if corner.to_u64() < m.winds.len() { m.winds[corner.to_u64()] = [bend, loose, cluster.to_f32(), flutter] }
+}
+/// Three corners by their numbers.
+pub fn Mesh.join(mut m: Mesh, a: u32, b: u32, c: u32) { m.indices.push(a) ; m.indices.push(b) ; m.indices.push(c) }
+
+/// A flat one. One without any area is left out.
+pub fn Mesh.triangle(mut m: Mesh, a: Vec3, b: Vec3, c: Vec3) {
+    let normal = b.minus(a).cross(c.minus(a)).unit()
+    if normal == (Vec3 {}) { return }
+    let (i, j, k) = (m.corner(a, normal), m.corner(b, normal), m.corner(c, normal))
+    m.join(i, j, k)
+}
+/// A flat one with four corners.
+pub fn Mesh.quad(mut m: Mesh, a: Vec3, b: Vec3, c: Vec3, d: Vec3) { m.triangle(a, b, c) ; m.triangle(a, c, d) }
+
+pub fn box_mesh() -> Mesh {
+    let m = Mesh.new()
+    // for each side: out of it, and to its right seen from outside
+    for (out, right) in [
+        (RIGHT, AHEAD), (RIGHT.times(-1.0), AHEAD.times(-1.0)),
+        (UP, RIGHT), (UP.times(-1.0), RIGHT),
+        (AHEAD.times(-1.0), RIGHT), (AHEAD, RIGHT.times(-1.0)),
+    ] {
+        let up = out.cross(right).times(0.5)
+        let (o, r) = (out.times(0.5), right.times(0.5))
+        m.quad(o.minus(r).minus(up), o.plus(r).minus(up), o.plus(r).plus(up), o.minus(r).plus(up))
+    }
+    m
+}
+
+/// Flat, one metre by one, seen from above only.
+pub fn plane_mesh() -> Mesh {
+    let m = Mesh.new()
+    m.quad(vec3(-0.5, 0.0, 0.5), vec3(0.5, 0.0, 0.5), vec3(0.5, 0.0, -0.5), vec3(-0.5, 0.0, -0.5))
+    m
+}
+
+/// The way to the k-th of `sides` places round the vertical, against the clock from above. The last is the first again,
+/// to the bit, so that a round shape has no slit.
+priv fn round_the_middle(k: u32, sides: u32) -> Vec3 { way_of((k % sides).to_f32() * std.f32.TAU / sides.to_f32(), 0.0) }
+
+/// `sides`: how round, at least 3. 24 is good, 12 for small and far things.
+pub fn ball_mesh(sides: u32) -> Mesh {
+    let n = std.num.max(sides, 3)
+    let rings = std.num.max(n / 2, 2)
+    let m = Mesh.new()
+    for r in 0..=rings {
+        // exactly up and down at the ends
+        let (y, wide) = if r == 0 { (-1.0f32, 0.0f32) } else if r == rings { (1.0f32, 0.0f32) } else {
+            let a = r.to_f32() * std.f32.PI / rings.to_f32()
+            (-a.cos(), a.sin())
+        }
+        for k in 0..n {
+            let out = round_the_middle(k, n).times(wide).plus(UP.times(y))
+            let _ = m.corner(out.times(0.5), out)
+        }
+    }
+    for r in 0..rings {
+        for k in 0..n {
+            let (a, b) = (r * n + k, r * n + (k + 1) % n)
+            let (c, d) = (a + n, b + n)
+            if r > 0 { m.join(a, b, d) }
+            if r + 1 < rings { m.join(a, d, c) }
+        }
+    }
+    m
+}
+
+/// Upright, with a lid and a bottom. `sides` as for the ball.
+pub fn cylinder_mesh(sides: u32) -> Mesh {
+    let n = std.num.max(sides, 3)
+    let m = Mesh.new()
+    let half = UP.times(0.5)
+    for k in 0..n {
+        let (a, b) = (round_the_middle(k, n), round_the_middle(k + 1, n))
+        let (p, q) = (a.times(0.5), b.times(0.5))
+        let (i, j) = (m.corner(p.minus(half), a), m.corner(q.minus(half), b))
+        let (u, v) = (m.corner(q.plus(half), b), m.corner(p.plus(half), a))
+        m.join(i, j, u)
+        m.join(i, u, v)
+        m.triangle(half, p.plus(half), q.plus(half))
+        m.triangle(half.times(-1.0), q.minus(half), p.minus(half))
+    }
+    m
+}

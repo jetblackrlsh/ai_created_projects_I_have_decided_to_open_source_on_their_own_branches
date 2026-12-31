@@ -1,0 +1,222 @@
+/// The command stream: everything a frame does to the GPU, as bytes.
+///
+/// A host plays the stream back in order and knows nothing about the game. There are two:
+/// one for the desktop (wgpu-native, C) and one for the browser's WebGPU (JavaScript). To add a
+/// command, add it here and to both hosts.
+///
+/// Each command is little-endian u32 words: `op, words, args...`, where `words` counts the args.
+/// Byte payloads are padded to four bytes. Objects are numbers this side chooses, below 2^20; 0 is the
+/// screen. A host refuses a stream it can't follow, and the game stops with a message.
+namespace render
+
+/// Command codes, shared with both hosts.
+priv const OP_BUFFER: u32 = 1
+/// Any object: buffer, texture, sampler, shader, layout, group or pipeline.
+priv const OP_FREE: u32 = 2
+priv const OP_WRITE_BUFFER: u32 = 3
+priv const OP_TEXTURE: u32 = 4
+priv const OP_WRITE_TEXTURE: u32 = 6
+priv const OP_SAMPLER: u32 = 7
+priv const OP_SHADER: u32 = 8
+priv const OP_LAYOUT: u32 = 9
+priv const OP_GROUP: u32 = 10
+priv const OP_PIPELINE: u32 = 11
+priv const OP_PASS: u32 = 12
+priv const OP_USE_PIPELINE: u32 = 13
+priv const OP_USE_GROUP: u32 = 14
+priv const OP_VERTICES: u32 = 15
+priv const OP_INDICES: u32 = 16
+priv const OP_DRAW: u32 = 17
+priv const OP_DRAW_INDEXED: u32 = 18
+priv const OP_END_PASS: u32 = 19
+priv const OP_VIEW: u32 = 20
+priv const OP_WRITE_FROM_RESULT: u32 = 21
+priv const OP_DROP_RESULT: u32 = 22
+
+/// Buffer uses, with WebGPU's own bits. COPY_DST is always added.
+pub const VERTEX: u32 = 0x20
+pub const INDEX: u32 = 0x10
+pub const UNIFORM: u32 = 0x40
+pub const STORAGE: u32 = 0x80
+
+/// Texture formats both hosts know.
+@derive(Copy, Eq)
+pub enum Format { Screen, Rgba8, Rgba8Srgb, Rgba16Float, Depth32, R8, Rg16Float, R16Float }
+
+@inline
+priv fn format_code(f: Format) -> u32 {
+    match f { .Screen => 0, .Rgba8 => 1, .Rgba8Srgb => 2, .Rgba16Float => 3, .Depth32 => 4, .R8 => 5, .Rg16Float => 6, .R16Float => 7 }
+}
+
+pub const SAMPLED: u32 = 0x04
+pub const TARGET: u32 = 0x10
+
+@derive(Copy, Eq)
+pub enum Compare { Always, Less, Greater, GreaterEqual, Equal }
+priv fn compare_code(c: Compare) -> u32 { match c { .Always => 0, .Less => 1, .Greater => 2, .GreaterEqual => 3, .Equal => 4 } }
+
+/// What a shader may find at a binding.
+@derive(Copy, Eq)
+pub enum Binding { Uniform, Storage, Texture, DepthTexture, TextureArray, DepthArray, Sampler, CompareSampler }
+priv fn binding_code(b: Binding) -> u32 {
+    match b {
+        .Uniform => 0, .Storage => 1, .Texture => 2, .DepthTexture => 3, .TextureArray => 4, .DepthArray => 5, .Sampler => 6, .CompareSampler => 7
+    }
+}
+
+/// A vertex attribute's shape.
+@derive(Copy, Eq)
+pub enum Attr { F32x2, F32x3, F32x4, U32, U8x4, Unorm16x4, Snorm16x2 }
+priv fn attr_code(a: Attr) -> u32 { match a { .F32x2 => 0, .F32x3 => 1, .F32x4 => 2, .U32 => 3, .U8x4 => 4, .Unorm16x4 => 5, .Snorm16x2 => 6 } }
+
+/// One vertex buffer slot. Attributes are `(location, offset, shape)`.
+pub struct VertexSlot { pub stride: u32, pub per_instance: bool, pub attrs: Vec<(u32, u32, Attr)> }
+
+pub struct Pipeline {
+    pub shader: u32
+    pub layouts: Vec<u32>
+    pub slots: Vec<VertexSlot> = []
+    /// Colour targets. Empty for depth-only passes such as shadows.
+    pub targets: Vec<Format> = []
+    pub depth: Option<Compare> = .None
+    pub depth_write: bool = true
+    pub depth_bias: i32 = 0
+    /// 0 draws both sides, 1 hides back faces.
+    pub cull: u32 = 1
+    /// Front faces are clockwise on screen: true for terrain, false for glTF models.
+    pub clockwise: bool = false
+    /// 0 opaque, 1 alpha blend, 2 additive.
+    pub blend: u32 = 0
+    pub has_fragment: bool = true
+}
+
+/// A pass's colour target. `layer` picks one layer of an array texture, `mip` one size of it.
+pub struct ColorTarget { pub texture: u32, pub layer: u32 = 0, pub mip: u32 = 0, pub clear: Option<[f32; 4]> = .None }
+/// `read_only`: tested but not written, so that the pass may read the picture as well. Its pipelines don't write depth.
+pub struct DepthTarget { pub texture: u32, pub layer: u32 = 0, pub clear: Option<f32> = .None, pub read_only: bool = false }
+
+pub struct Commands { priv b: std.bytes.Bytes }
+
+pub fn Commands.new() -> Commands { Commands { b: std.bytes.Bytes.new() } }
+pub fn Commands.bytes(c: Commands) -> [u8] from { c } { c.b.view_of() }
+pub fn Commands.clear(mut c: Commands) { c.b.clear() }
+
+priv fn Commands.put(mut c: Commands, op: u32, args: [u32]) {
+    c.b.push_u32_le(op)
+    c.b.push_u32_le(args.len().to_u32())
+    for a in args { c.b.push_u32_le(a) }
+}
+
+/// A command whose last argument is a byte payload, preceded by its length.
+priv fn Commands.put_bytes(mut c: Commands, op: u32, args: [u32], data: [u8]) {
+    let padded = (data.len() + 3) / 4
+    c.b.push_u32_le(op)
+    c.b.push_u32_le((args.len() + 1 + padded).to_u32())
+    for a in args { c.b.push_u32_le(a) }
+    c.b.push_u32_le(data.len().to_u32())
+    c.b.push_bytes(data)
+    for _ in data.len()..padded * 4 { c.b.push_byte(0) }
+}
+
+/// Frees an object of any kind. Its number may be used again at once. Free a group before what it holds.
+pub fn Commands.free(mut c: Commands, id: u32) { c.put(OP_FREE, [id]) }
+
+/// Sizes are rounded up to four bytes.
+pub fn Commands.buffer(mut c: Commands, id: u32, size: u64, uses: u32) { c.put(OP_BUFFER, [id, ((size + 3) / 4 * 4).to_u32(), uses]) }
+/// Writes before the frame's passes run, whatever the order here.
+pub fn Commands.write_buffer(mut c: Commands, id: u32, offset: u32, data: [u8]) { c.put_bytes(OP_WRITE_BUFFER, [id, offset], data) }
+
+pub fn Commands.texture(mut c: Commands, id: u32, w: u32, h: u32, layers: u32, mips: u32, format: Format, uses: u32) {
+    c.put(OP_TEXTURE, [id, w, h, layers, mips, format_code(format), uses])
+}
+pub fn Commands.write_texture(mut c: Commands, id: u32, mip: u32, layer: u32, w: u32, h: u32, row_bytes: u32, data: [u8]) {
+    c.put_bytes(OP_WRITE_TEXTURE, [id, mip, layer, w, h, row_bytes], data)
+}
+
+/// One size of one layer as an object of its own, for a group that reads it as a plain `Texture`.
+/// A pass can then write another size of the same texture.
+pub fn Commands.view(mut c: Commands, id: u32, texture: u32, mip: u32, layer: u32) { c.put(OP_VIEW, [id, texture, mip, layer]) }
+/// Like `write_texture`, with pixels from a job result that the host kept: `offset` bytes into it.
+pub fn Commands.write_from_result(mut c: Commands, id: u32, mip: u32, layer: u32, w: u32, h: u32, row_bytes: u32, ticket: u32, offset: u32) {
+    c.put(OP_WRITE_FROM_RESULT, [id, mip, layer, w, h, row_bytes, ticket, offset])
+}
+/// Lets the host forget a kept result.
+pub fn Commands.drop_result(mut c: Commands, ticket: u32) { c.put(OP_DROP_RESULT, [ticket]) }
+
+/// `compare` makes a shadow sampler. `sharp` (1 to 16) keeps textures clear at flat angles.
+pub fn Commands.sampler(mut c: Commands, id: u32, smooth: bool, repeat: bool, compare: Option<Compare>, sharp: u32) {
+    let cmp = if compare is .Some(k) { compare_code(k) + 1 } else { 0u32 }
+    c.put(OP_SAMPLER, [id, if smooth { 1 } else { 0 }, if repeat { 1 } else { 0 }, cmp, sharp])
+}
+
+pub fn Commands.shader(mut c: Commands, id: u32, wgsl: str) { c.put_bytes(OP_SHADER, [id], wgsl) }
+
+/// Binding `i` holds `kinds[i]`, visible to vertex and fragment shaders.
+pub fn Commands.layout(mut c: Commands, id: u32, kinds: [Binding]) {
+    let args: Vec<u32> = [id]
+    for k in kinds { args.push(binding_code(k)) }
+    c.put(OP_LAYOUT, args)
+}
+
+/// Binding `i` is `(kind, object)`, matching the layout. Buffers are bound whole.
+pub fn Commands.group(mut c: Commands, id: u32, layout: u32, items: [(Binding, u32)]) {
+    let args: Vec<u32> = [id, layout]
+    for (kind, object) in items {
+        args.push(binding_code(kind))
+        args.push(object)
+    }
+    c.put(OP_GROUP, args)
+}
+
+pub fn Commands.pipeline(mut c: Commands, id: u32, p: Pipeline) {
+    let (depth_on, cmp) = if p.depth is .Some(k) { (1u32, compare_code(k)) } else { (0u32, 0u32) }
+    let args: Vec<u32> = [id, p.shader, depth_on, cmp, if p.depth_write { 1 } else { 0 }, p.depth_bias.to_u32(), p.cull,
+        if p.clockwise { 1 } else { 0 }, p.blend, if p.has_fragment { 1 } else { 0 }, p.layouts.len().to_u32(), p.targets.len().to_u32(), p.slots.len().to_u32()]
+    for l in p.layouts { args.push(l) }
+    for t in p.targets { args.push(format_code(t)) }
+    for s in p.slots {
+        args.push(s.stride)
+        args.push(if s.per_instance { 1 } else { 0 })
+        args.push(s.attrs.len().to_u32())
+        for (location, offset, shape) in s.attrs {
+            args.push(location)
+            args.push(offset)
+            args.push(attr_code(shape))
+        }
+    }
+    c.put(OP_PIPELINE, args)
+}
+
+/// Starts a pass. A target without `clear` keeps what it holds. The host adds up what the graphics
+/// card spends on each `timer` (1 to 15) and reports it, where the card can tell; 0 is not timed.
+pub fn Commands.pass(mut c: Commands, timer: u32, colors: [ColorTarget], depth: Option<DepthTarget>) {
+    let args: Vec<u32> = [colors.len().to_u32(), timer]
+    for t in colors {
+        args.push(t.texture)
+        args.push(t.layer)
+        args.push(t.mip)
+        let (on, v) = if t.clear is .Some(k) { (1u32, k) } else { (0u32, [0.0f32, 0.0, 0.0, 0.0]) }
+        args.push(on)
+        for x in v { args.push(x.to_bits()) }
+    }
+    if depth is .Some(d) {
+        let (on, v) = if d.clear is .Some(k) { (1u32, k) } else { (0u32, 0.0f32) }
+        for a in [if d.read_only { 2u32 } else { 1u32 }, d.texture, d.layer, on, v.to_bits()] { args.push(a) }
+    } else {
+        args.push(0)
+    }
+    c.put(OP_PASS, args)
+}
+
+pub fn Commands.use_pipeline(mut c: Commands, id: u32) { c.put(OP_USE_PIPELINE, [id]) }
+pub fn Commands.use_group(mut c: Commands, index: u32, id: u32) { c.put(OP_USE_GROUP, [index, id]) }
+pub fn Commands.vertices(mut c: Commands, slot: u32, buffer: u32, offset: u32) { c.put(OP_VERTICES, [slot, buffer, offset]) }
+/// Indices are u32.
+pub fn Commands.indices(mut c: Commands, buffer: u32, offset: u32) { c.put(OP_INDICES, [buffer, offset]) }
+pub fn Commands.draw(mut c: Commands, count: u32, instances: u32, first: u32, first_instance: u32) {
+    c.put(OP_DRAW, [count, instances, first, first_instance])
+}
+pub fn Commands.draw_indexed(mut c: Commands, count: u32, instances: u32, first: u32, base_vertex: i32, first_instance: u32) {
+    c.put(OP_DRAW_INDEXED, [count, instances, first, base_vertex.to_u32(), first_instance])
+}
+pub fn Commands.end_pass(mut c: Commands) { c.put(OP_END_PASS, []) }

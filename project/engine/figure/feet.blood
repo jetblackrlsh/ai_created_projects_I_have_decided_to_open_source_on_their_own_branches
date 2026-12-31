@@ -1,0 +1,79 @@
+/// Keeping the print of a foot that is down when the actor takes a bend. Only the picture knows the soles.
+/// The game keeps where the actor stood when a foot came down, and what the clips did then.
+namespace figure
+
+struct Leg { hip: u64, knee: Option<u64>, ankle: u64, joints: Vec<u64>, sole: Vec<(u64, f32, model.Vec3)> }
+pub struct Feet { priv legs: Vec<Leg> = [], priv low: f32 = 0.0, priv tall: f32 = 0.0, priv mark: u64 = 0 }
+
+/// Once for a body, the first time somebody walks. Use the same soles as the card.
+pub fn Body.feet(b: Body) -> Feet {
+    let corners = b.corners_at_rest()
+    let box = box_of(corners)
+    let tall = box.hi.y - box.lo.y
+    let feet = Feet { mark: b.mark, low: box.lo.y, tall }
+    if !(tall > 0.000001 && tall.is_finite()) { return feet }
+    let soles = b.soles(corners, box)
+    let held = b.feet_of(soles, tall)
+    let names: Vec<u64> = []
+    for j in held { if j != NOWHERE && !names.contains(j) { names.push(j) } }
+    if names.len() < 2 || names.len() > 8 { return feet }
+    let children = Vec.filled(b.model.nodes.len(), 0u64)
+    for n in b.model.nodes { if n.parent is .Some(p) { children[p] += 1 } }
+    let rest = Figure.new(b).places
+    let at = spots(soles, rest)
+    for j in names {
+        // Only as far as the fork. Nothing may pull the back or the other leg with it.
+        let hip = j
+        while b.model.nodes[hip].parent is .Some(p) {
+            if children[p] != 1 || b.model.nodes[p].parent.is_none() { break }
+            hip = p
+        }
+        let branch = b.model.branch(hip)
+        let (low, k) = (std.f32.MAX, 0u64)
+        for i in 0..held.len() { if held[i] == j && at[i].y < low { low = at[i].y ; k = i } }
+        if !(rest[hip].m[7] - low > tall * 0.1) { continue }
+        feet.legs.push(Leg { hip, ankle: j, knee: middle_of(b, rest, hip, j), joints: [i for i in 0..branch.len() if branch[i]], sole: soles[k].clone() })
+    }
+    feet
+}
+
+fn Leg.at(l: Leg, places: [model.Affine]) -> model.Vec3 {
+    let p = model.Vec3 {}
+    for (j, w, at) in l.sole { p = p.plus(places[j].point(at).times(w)) }
+    p
+}
+
+/// Like `act`, with the pose, place and turn at the last footfall. A foot that lifts lets go.
+pub fn Figure.stride(mut f: Figure, b: Body, a: Act, feet: Feet, then: Act, at: model.Vec3, turn: model.Quat, much: f32) {
+    let size = f.sized()
+    if feet.mark != b.mark || f.mark != b.mark || feet.legs.is_empty() || !(size > 0.000001 && much > 0.0) { f.planted(b, a, feet) ; return }
+    f.clips_of(b, then)
+    let prints = [leg.at(f.places) for leg in feet.legs]
+    f.clips_of(b, a)
+    f.keep_prints(feet, prints, at, turn, much, size)
+    if !a.floors.is_empty() { f.grounded(b, a, feet) }
+    f.reaching(b, a.reaches)
+}
+priv fn Figure.keep_prints(mut f: Figure, feet: Feet, prints: [model.Vec3], at: model.Vec3, turn: model.Quat, much: f32, size: f32) {
+    let back = f.turned().inverse()
+    let travel = f.stood().minus(at).over(size)
+    for i in 0..feet.legs.len() {
+        let leg = feet.legs[i]
+        let foot = leg.at(f.places)
+        let up = (std.f32.max(foot.y, prints[i].y) - feet.low) / feet.tall
+        let hold = part((0.05 - up) / 0.025) * part(much)
+        if !(hold > 0.0) { continue }
+        let off = back.turned(turn.turned(prints[i]).minus(travel)).minus(foot)
+        off.y = 0.0
+        let hip = spot_of(f.places[leg.hip])
+        let from = foot.minus(hip)
+        if !is_way(off) || !is_way(from) { continue }
+        // Turn about the hip. A sharp turn or a shove can take the print out of reach.
+        let to = from.plus(off.times(hold * part(0.2 * from.length() / off.length())))
+        let scale = (to.length() / from.length()).clamp(0.96, 1.04)
+        let fix = model.Trs { turn: model.arc(from.normalized(), to.normalized()), scale: model.Vec3 { x: scale, y: scale, z: scale } }.to_affine()
+        let by = hip.minus(fix.point(hip))
+        fix.m[3] = by.x ; fix.m[7] = by.y ; fix.m[11] = by.z
+        for j in leg.joints { f.places[j] = fix.times(f.places[j]) }
+    }
+}

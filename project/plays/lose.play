@@ -1,0 +1,16 @@
+seed 1
+level medium
+hold begin 1
+wait 1
+hold begin 1
+wait 650
+expect state = lost
+expect hp = 0
+hold retry 1
+expect state = playing
+expect hp = 4
+expect wave = 0
+expect score = 0
+hold left 1
+wait 135
+expect chain = 1

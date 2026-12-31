@@ -1,0 +1,157 @@
+/// How rich a picture may be on this computer: up while no picture is late, and down as soon as they are. Sixty pictures a
+/// second come before everything else. Only numbers: the page tells how long a picture took, and the painter asks which
+/// step it is on. The game never hears of it.
+///
+///     let pace = kit.pace(2, 8)                 // begins on step 2 of eight
+///     if pace.took(between, work) { .. pace.step .. }
+///
+/// It doesn't reckon ahead what a step would cost. A graphics chip with little to do runs slowly to save power, so the time
+/// it takes says nothing about the room it has: an Apple M4 needs 9 ms for a picture that it does in 3 when it has to. So
+/// it tries the next step for a quarter of a second, and leaves one alone that was too much.
+namespace kit
+
+/// A picture that comes later than this is late, always: 60 a second are 16.7 ms.
+priv const LATE_MS: f32 = 18.5
+/// If the card makes a picture late, it worked nearly a whole picture's time on it. With less it was something else, such as
+/// a browser that shows fewer pictures to save a battery, and a cheaper picture would not help.
+priv const CARD_MS: f32 = 13.0
+/// More work than this leaves no room for a moment with more in it.
+priv const FULL_MS: f32 = 14.0
+/// And with more than this one step down won't do.
+priv const FAR_MS: f32 = 22.0
+/// Pictures that are judged together before it goes up, on trial, and before it goes down.
+priv const WINDOW: u64 = 40
+priv const SHORT: u64 = 16
+/// Pictures that are passed over after a change: they pay for the change itself.
+priv const SETTLE: u32 = 14
+/// How long a step that was too much is left alone, in pictures: a minute, and each time longer, up to half an hour. After a
+/// stutter, which may have come from anything, twenty seconds.
+priv const REST: u32 = 3600
+priv const LONGEST_REST: u32 = 108000
+priv const SOON: u32 = 1200
+/// After a try in which nothing came late, though the card seemed full: five seconds, and each time twice as long, up to
+/// five minutes. On a quiet title a chip runs so slowly that it only seems full.
+priv const DOUBT: u32 = 300
+priv const LONGEST_DOUBT: u32 = 18000
+priv const MOST_STEPS: u32 = 64
+
+pub struct Pace {
+    pub step: u32
+    priv steps: u32
+    priv late: Vec<f32>
+    priv works: Vec<f32>
+    priv settle: u32
+    /// The step it is on has just been taken and may be too much.
+    priv trial: bool
+    /// Windows in a row in which there was room.
+    priv good: u32
+    /// Windows with a few late pictures on a full card, less those without.
+    priv often: u32
+    /// It doesn't go above this for so many pictures.
+    priv ceiling: u32
+    priv rest: u32
+    /// How long each step is left alone the next time it is too much. For each its own, so that trouble with one says
+    /// nothing about another.
+    priv patience: Vec<u32>
+    /// The same for a step that only seemed too much.
+    priv doubt: Vec<u32>
+}
+
+pub fn pace(first: u32, steps: u32) -> Pace {
+    let count = std.num.clamp(steps, 1, MOST_STEPS)
+    Pace {
+        step: std.num.min(first, count - 1), steps: count, late: [], works: [], settle: SETTLE * 2, trial: false, good: 0, often: 0,
+        ceiling: count - 1, rest: 0, patience: Vec.filled(count.to_u64(), REST), doubt: Vec.filled(count.to_u64(), DOUBT),
+    }
+}
+/// The value that a part of them stays below.
+priv fn below(values: [f32], part: f32) -> f32 {
+    let v = values.to_vec()
+    v.sort_by { (a: f32, b: f32) -> std.Ordering => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    v[std.num.min((v.len().to_f32() * part).to_u64(), v.len() - 1)]
+}
+priv fn Pace.go(mut p: Pace, step: u32, trial: bool) {
+    p.step = step
+    p.trial = trial
+    p.settle = SETTLE
+    p.good = 0
+    p.often = 0
+    p.late.clear()
+    p.works.clear()
+}
+/// Down by so many steps. The one it leaves, and all above, are left alone for a while, and longer the next time.
+priv fn Pace.down(mut p: Pace, by: u32, longer: u32) {
+    let bad = p.step
+    p.go(bad - std.num.min(by, bad), false)
+    p.ceiling = p.step
+    p.rest = p.patience[bad.to_u64()]
+    p.patience[bad.to_u64()] = std.num.min(p.rest * longer, LONGEST_REST)
+}
+
+/// Milliseconds since the picture before, and milliseconds the card worked on it. True: the step has changed.
+pub fn Pace.took(mut p: Pace, between: f32, work: f32) -> bool {
+    // no answer yet, or no number
+    if p.steps < 2 || !(between > 0.0 && between < 1500.0 && work > 0.0 && work < 100000.0) { return false }
+    if p.rest > 0 { p.rest -= 1 ; if p.rest == 0 { p.ceiling = p.steps - 1 } }
+    // a slow computer shows few pictures, and it is the one that shouldn't have to wait
+    if p.settle > 0 { p.settle -= std.num.min(p.settle, (between / 30.0).clamp(1.0, 24.0).to_u32()) ; return false }
+    p.late.push(between)
+    p.works.push(work)
+    let n = p.works.len()
+    let gone: f32 = 0.0
+    for l in p.late { gone += l }
+    let half_late = n >= 4 && below(p.late, 0.5) > LATE_MS && below(p.works, 0.5) > CARD_MS
+
+    // far too slow: nobody should have to wait for a whole window. It may be a stutter that has nothing to do with the
+    // picture, so the way back is short as well
+    if half_late && gone > 500.0 && below(p.late, 0.5) > 40.0 {
+        // a step on trial is simply too much, and the one before it was not
+        if p.trial { p.down(1, 4) ; return true }
+        if p.step == 0 { p.good = 0 ; p.late.clear() ; p.works.clear() ; return false }
+        // a second time on the same step is no stutter any more
+        let first = p.patience[p.step.to_u64()] == REST
+        p.down(2, 2)
+        if first { p.rest = SOON }
+        return true
+    }
+    if half_late && n >= SHORT && !p.trial {
+        if p.step == 0 { p.good = 0 ; p.late.clear() ; p.works.clear() ; return false }
+        p.down(if below(p.works, 0.5) > FAR_MS { 2 } else { 1 }, 2)
+        return true
+    }
+    if n < (if p.trial { SHORT } else { WINDOW }) { return false }
+    let (late, work) = (below(p.late, 0.8), below(p.works, 0.8))
+    let some = 0u32
+    for l in p.late { if l > LATE_MS { some += 1 } }
+    p.late.clear()
+    p.works.clear()
+    let too_much = (late > LATE_MS && work > CARD_MS) || work > FULL_MS
+
+    if p.trial {
+        p.trial = false
+        let tried = p.step.to_u64()
+        if !too_much { p.doubt[tried] = DOUBT ; return false }
+        // two late ones of sixteen are proof enough, and so is what an earlier try has shown
+        if ((late > LATE_MS || some >= 2) && work > CARD_MS) || p.patience[tried] > REST { p.down(1, 4) ; return true }
+        // nobody saw a picture late: that is a doubt and no proof, and it leaves no mark on the step
+        p.go(p.step - 1, false)
+        p.ceiling = p.step
+        p.rest = p.doubt[tried]
+        p.doubt[tried] = std.num.min(p.rest * 2, LONGEST_DOUBT)
+        return true
+    }
+    if late > LATE_MS && work > CARD_MS {
+        if p.step == 0 { p.good = 0 ; return false }
+        p.down(1, 2)
+        return true
+    }
+    // a full card that is a little late now and then, again and again, stands just beyond what it can do
+    p.often = if some >= 2 && work > FULL_MS { std.num.min(p.often + 1, 2) } else if p.often > 0 { p.often - 1 } else { 0 }
+    if p.often >= 2 && p.step > 0 { p.down(1, 2) ; return true }
+    if late > LATE_MS || work > FULL_MS { p.good = 0 ; return false }
+    if p.step >= p.ceiling { p.good = 1 ; return false }
+    p.good += 1
+    if p.good < 2 { return false }
+    p.go(p.step + 1, true)
+    true
+}

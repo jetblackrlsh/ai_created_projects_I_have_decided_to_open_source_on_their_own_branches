@@ -1,0 +1,329 @@
+/// Read-only scene inspection snapshot built on demand during `orc_draw` when armed by `orc_inspect`.
+/// Skipped on ordinary frames; never mutates simulation state or GPU resources.
+namespace plain
+
+priv const INSPECT_MAX_THINGS: u64 = 512
+priv const INSPECT_MAX_ACTORS: u64 = 256
+priv const INSPECT_MAX_LAMPS: u64 = 128
+priv const INSPECT_MAX_SOLIDS: u64 = 512
+priv const INSPECT_TOP_TRIANGLES: u64 = 10
+
+priv const LIGHT_LAMP: u8 = 0
+priv const LIGHT_GLOW: u8 = 1
+priv const LIGHT_FIGURE: u8 = 2
+
+struct InspectedActor {
+    index: u64
+    file: str
+    at: kit.Vec3
+    tall: f32
+    yaw: f32
+    lo: kit.Vec3
+    hi: kit.Vec3
+    casts: bool
+    triangles: u64
+    seen: bool
+}
+
+priv struct TriBucket { name: str, kind: str, instances: u64, triangles: u64 }
+
+/// World-space AABB enclosing an oriented `Block`.
+fn block_aabb(b: Block) -> (kit.Vec3, kit.Vec3) {
+    let ex = b.halves[0].x.abs() + b.halves[1].x.abs() + b.halves[2].x.abs()
+    let ey = b.halves[0].y.abs() + b.halves[1].y.abs() + b.halves[2].y.abs()
+    let ez = b.halves[0].z.abs() + b.halves[1].z.abs() + b.halves[2].z.abs()
+    let h = kit.vec3(ex, ey, ez)
+    (b.middle.minus(h), b.middle.plus(h))
+}
+
+/// World-space AABB enclosing a `kit.Solid` (ball, block, cylinder, or capsule).
+fn solid_aabb(s: kit.Solid) -> (kit.Vec3, kit.Vec3) {
+    let yaw = kit.turn_about(kit.UP, s.yaw)
+    let turn = if s.turn == (kit.Turn {}) { yaw } else { s.turn.tidy().then(yaw) }
+    match s.form {
+        .Ball { radius } => {
+            let r = radius.max(0.0)
+            let h = kit.vec3(r, r, r)
+            (s.middle.minus(h), s.middle.plus(h))
+        }
+        .Block { half } => {
+            let hx = half.x.max(0.0)
+            let hy = half.y.max(0.0)
+            let hz = half.z.max(0.0)
+            block_aabb(Block {
+                middle: s.middle
+                halves: [turn.apply(kit.vec3(hx, 0.0, 0.0)), turn.apply(kit.vec3(0.0, hy, 0.0)), turn.apply(kit.vec3(0.0, 0.0, hz))]
+            })
+        }
+        .Cylinder { radius, half } => {
+            let r = radius.max(0.0)
+            let hh = half.max(0.0)
+            let u = turn.apply(kit.UP)
+            let ex = hh * u.x.abs() + r * (1.0 - u.x * u.x).max(0.0).sqrt()
+            let ey = hh * u.y.abs() + r * (1.0 - u.y * u.y).max(0.0).sqrt()
+            let ez = hh * u.z.abs() + r * (1.0 - u.z * u.z).max(0.0).sqrt()
+            let h = kit.vec3(ex, ey, ez)
+            (s.middle.minus(h), s.middle.plus(h))
+        }
+        .Capsule { radius, half } => {
+            let r = radius.max(0.0)
+            let hh = half.max(0.0)
+            let u = turn.apply(kit.UP)
+            let h = kit.vec3(hh * u.x.abs() + r, hh * u.y.abs() + r, hh * u.z.abs() + r)
+            (s.middle.minus(h), s.middle.plus(h))
+        }
+    }
+}
+
+/// Normalizes linear light RGB into displayable [0, 1] sRGB-like RGB for opt-in inspection and debug overlays.
+fn light_rgb(light: kit.Vec3) -> [f32; 3] {
+    let m = light.x.max(light.y).max(light.z)
+    if !(m > 0.0 && m.is_finite()) { return [1.0, 1.0, 1.0] }
+    [(light.x / m).clamp(0.0, 1.0).sqrt(), (light.y / m).clamp(0.0, 1.0).sqrt(), (light.z / m).clamp(0.0, 1.0).sqrt()]
+}
+
+priv fn safe_f64(v: f32) -> f64 { if v.is_finite() { v.to_f64() } else { 0.0 } }
+priv fn write_vec3(mut w: std.json.Writer, v: kit.Vec3) {
+    w.begin_array()
+    w.f64(safe_f64(v.x))
+    w.f64(safe_f64(v.y))
+    w.f64(safe_f64(v.z))
+    w.end_array()
+}
+priv fn write_bounds(mut w: std.json.Writer, lo: kit.Vec3, hi: kit.Vec3) {
+    w.begin_array()
+    write_vec3(mut w, lo)
+    write_vec3(mut w, hi)
+    w.end_array()
+}
+priv fn add_bucket(mut buckets: Vec<TriBucket>, name: str, kind: str, triangles: u64) {
+    for i in 0..buckets.len() {
+        if buckets[i].name == name && buckets[i].kind == kind {
+            buckets[i].instances += 1
+            buckets[i].triangles += triangles
+            return
+        }
+    }
+    buckets.push(TriBucket { name: name.clone(), kind: kind.clone(), instances: 1, triangles })
+}
+
+priv fn thing_label(shape: kit.Shape, files: [str]) -> (str, Option<u64>, Option<str>, str) {
+    match shape {
+        .Box => ("box", .None, .None, "box")
+        .Ball => ("ball", .None, .None, "ball")
+        .Cylinder => ("cylinder", .None, .None, "cylinder")
+        .Plane => ("plane", .None, .None, "plane")
+        .Own(n) => ("own", .Some(n.to_u64()), .None, "own:$n")
+        .Model(n) => {
+            let idx = n.to_u64()
+            if idx < files.len() { ("model", .Some(idx), .Some(files[idx].clone()), "model:${files[idx]}") }
+            else { ("model", .Some(idx), .None, "model:$idx") }
+        }
+    }
+}
+
+/// Serializes the settled frame's camera, flags, things (including held), actors (animated bounds),
+/// ranked lights (with exact shadow slots), optional debug solids, and main-view seen top triangle contributors.
+fn Painter.build_inspect_json(
+    p: Painter,
+    picture: kit.Picture,
+    aspect: f32,
+    all_lights: [Light],
+    light_order: [u64],
+    kept_lights: u64,
+    slots: [Option<u64>],
+    blocks: [Block],
+    whose: [u64],
+    whose_mesh: [u32],
+    seen: [bool],
+    actors: [InspectedActor],
+) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+
+    // Exact placed camera used by this draw (includes .aside, free camera, and viewport aspect).
+    w.key("camera")
+    w.begin_object()
+    w.key("eye") ; write_vec3(mut w, picture.camera.at)
+    w.key("ahead") ; write_vec3(mut w, picture.camera.ahead)
+    w.key("up") ; write_vec3(mut w, picture.camera.up)
+    w.field_f64("lens", safe_f64(picture.camera.lens * 180.0 / std.f32.PI))
+    w.field_f64("near", safe_f64(picture.camera.near))
+    w.field_f64("aspect", safe_f64(aspect))
+    w.end_object()
+
+    // Picture rendering flags.
+    w.key("flags")
+    w.begin_object()
+    w.field_bool("wet", picture.wet.is_some())
+    if picture.wet is .Some(wet) { w.field_f64("wetLevel", safe_f64(wet.level)) } else { w.field_null("wetLevel") }
+    w.field_bool("beams", picture.beams.is_some())
+    w.field_bool("reflect", picture.reflect.is_some())
+    w.field_bool("sea", picture.sea.is_some())
+    w.field_f64("bloom", safe_f64(picture.bloom))
+    w.field_bool("pictured", picture.pictured)
+    w.field_f64("haze", safe_f64(picture.haze))
+    w.field_f64("mist", safe_f64(picture.mist))
+    w.end_object()
+
+    // Per-thing world bounds, visibility, and triangles (union across multi-mesh models; matches drawStats.things).
+    let n_things = picture.things.len()
+    let has_box: Vec<bool> = Vec.filled(n_things, false)
+    let shown: Vec<bool> = Vec.filled(n_things, false)
+    let seen_tris: Vec<u64> = Vec.filled(n_things, 0)
+    let lo_list: Vec<kit.Vec3> = Vec.filled(n_things, kit.Vec3 {})
+    let hi_list: Vec<kit.Vec3> = Vec.filled(n_things, kit.Vec3 {})
+    for k in 0..whose.len() {
+        let i = whose[k]
+        let (blo, bhi) = block_aabb(blocks[k])
+        if !has_box[i] {
+            has_box[i] = true
+            lo_list[i] = blo
+            hi_list[i] = bhi
+        } else {
+            let cur_lo = lo_list[i]
+            let cur_hi = hi_list[i]
+            lo_list[i] = kit.vec3(cur_lo.x.min(blo.x), cur_lo.y.min(blo.y), cur_lo.z.min(blo.z))
+            hi_list[i] = kit.vec3(cur_hi.x.max(bhi.x), cur_hi.y.max(bhi.y), cur_hi.z.max(bhi.z))
+        }
+        if seen[k] {
+            shown[i] = true
+            seen_tris[i] += (p.counts[whose_mesh[k].to_u64()] / 3).to_u64()
+        }
+    }
+
+    let buckets: Vec<TriBucket> = []
+    let drawn_things: Vec<(u64, u64)> = []
+    for i in 0..n_things {
+        if !has_box[i] { continue }
+        let tris: u64 = 0
+        for m in p.meshes_of(picture.things[i].shape) { tris += (p.counts[m.to_u64()] / 3).to_u64() }
+        drawn_things.push((i, tris))
+        // Top triangle ranking counts only main-view seen mesh contributions before capping.
+        if seen_tris[i] > 0 {
+            let (_, _, _, bucket_name) = thing_label(picture.things[i].shape, p.model_files)
+            add_bucket(mut buckets, bucket_name, "thing", seen_tris[i])
+        }
+    }
+
+    let emit_things = std.num.min(drawn_things.len(), INSPECT_MAX_THINGS)
+    w.field_u64("thingCount", drawn_things.len())
+    w.field_u64("seenThingCount", p.thing_count.seen)
+    w.field_bool("thingsTruncated", drawn_things.len() > INSPECT_MAX_THINGS)
+    w.key("things")
+    w.begin_array()
+    for k in 0..emit_things {
+        let (i, tris) = drawn_things[k]
+        let t = picture.things[i]
+        let (shape_name, id_opt, file_opt, _) = thing_label(t.shape, p.model_files)
+        w.begin_object()
+        w.field_u64("index", i)
+        w.field_str("shape", shape_name)
+        if id_opt is .Some(id) { w.field_u64("id", id) } else { w.field_null("id") }
+        if file_opt is .Some(f) { w.field_str("file", f) } else { w.field_null("file") }
+        w.key("at") ; write_vec3(mut w, t.at)
+        w.key("size") ; write_vec3(mut w, t.size)
+        w.key("bounds") ; write_bounds(mut w, lo_list[i], hi_list[i])
+        w.field_bool("casts", t.casts)
+        w.field_bool("held", if p.held_from is .Some(base) { i >= base } else { false })
+        w.field_bool("seen", shown[i])
+        w.field_u64("triangles", tris)
+        w.end_object()
+    }
+    w.end_array()
+
+    // Actors (animated posed bounds from Cast). Top triangles counts only main-view seen actors.
+    for a in actors { if a.seen && a.triangles > 0 { add_bucket(mut buckets, "actor:${a.file}", "actor", a.triangles) } }
+    let emit_actors = std.num.min(actors.len(), INSPECT_MAX_ACTORS)
+    w.field_u64("actorCount", actors.len())
+    w.field_bool("actorsTruncated", actors.len() > INSPECT_MAX_ACTORS)
+    w.key("actors")
+    w.begin_array()
+    for k in 0..emit_actors {
+        let a = actors[k]
+        w.begin_object()
+        w.field_u64("index", a.index)
+        w.field_str("file", a.file)
+        w.key("at") ; write_vec3(mut w, a.at)
+        w.field_f64("tall", safe_f64(a.tall))
+        w.field_f64("yaw", safe_f64(a.yaw))
+        w.key("bounds") ; write_bounds(mut w, a.lo, a.hi)
+        w.field_bool("casts", a.casts)
+        w.field_bool("seen", a.seen)
+        w.field_u64("triangles", a.triangles)
+        w.end_object()
+    }
+    w.end_array()
+
+    // Lights in exact ranked order (selected lights always appear first, so all selected lights survive capping).
+    let emit_lamps = std.num.min(light_order.len(), INSPECT_MAX_LAMPS)
+    w.field_u64("lampCount", all_lights.len())
+    w.field_u64("selectedLampCount", p.lamp_count.kept)
+    w.field_u64("lampCap", p.lamp_count.cap)
+    w.field_bool("lampsTruncated", light_order.len() > INSPECT_MAX_LAMPS)
+    w.key("lamps")
+    w.begin_array()
+    for k in 0..emit_lamps {
+        let l = all_lights[light_order[k]]
+        let selected = k < kept_lights
+        let src = if l.source == LIGHT_GLOW { "glow" } else if l.source == LIGHT_FIGURE { "figure" } else { "lamp" }
+        let rgb = light_rgb(l.light)
+        w.begin_object()
+        w.field_str("source", src)
+        w.key("at") ; write_vec3(mut w, l.at)
+        w.field_f64("reach", safe_f64(l.reach))
+        w.key("color")
+        w.begin_array()
+        w.f64(safe_f64(rgb[0]))
+        w.f64(safe_f64(rgb[1]))
+        w.f64(safe_f64(rgb[2]))
+        w.end_array()
+        w.field_bool("casts", l.casts)
+        w.field_bool("priority", l.priority)
+        w.field_bool("selected", selected)
+        w.field_bool("rejected", !selected)
+        if selected && k < slots.len() && slots[k] is .Some(slot) { w.field_u64("shadowSlot", slot) } else { w.field_null("shadowSlot") }
+        w.end_object()
+    }
+    w.end_array()
+
+    // Optional debug collision solids.
+    let emit_solids = std.num.min(picture.debug_solids.len(), INSPECT_MAX_SOLIDS)
+    w.field_u64("solidCount", picture.debug_solids.len())
+    w.field_bool("solidsTruncated", picture.debug_solids.len() > INSPECT_MAX_SOLIDS)
+    w.key("solids")
+    w.begin_array()
+    for k in 0..emit_solids {
+        let s = picture.debug_solids[k]
+        let (slo, shi) = solid_aabb(s)
+        let form = match s.form { .Ball { radius: _ } => "ball", .Block { half: _ } => "block", .Cylinder { radius: _, half: _ } => "cylinder", .Capsule { radius: _, half: _ } => "capsule" }
+        w.begin_object()
+        w.field_str("form", form)
+        w.key("middle") ; write_vec3(mut w, s.middle)
+        w.field_f64("yaw", safe_f64(s.yaw))
+        w.key("bounds") ; write_bounds(mut w, slo, shi)
+        w.end_object()
+    }
+    w.end_array()
+
+    // Top triangle contributors aggregated across ALL drawn things and actors before list capping.
+    buckets.sort_by { (a: TriBucket, b: TriBucket) -> std.Ordering =>
+        if a.triangles > b.triangles { .Less } else if a.triangles < b.triangles { .Greater } else if a.name < b.name { .Less } else if a.name > b.name { .Greater } else { .Equal }
+    }
+    let emit_top = std.num.min(buckets.len(), INSPECT_TOP_TRIANGLES)
+    w.key("topTriangles")
+    w.begin_array()
+    for k in 0..emit_top {
+        let b = buckets[k]
+        w.begin_object()
+        w.field_str("name", b.name)
+        w.field_str("kind", b.kind)
+        w.field_u64("instances", b.instances)
+        w.field_u64("triangles", b.triangles)
+        w.end_object()
+    }
+    w.end_array()
+
+    w.end_object()
+    w.finish()
+}

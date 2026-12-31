@@ -1,0 +1,137 @@
+[
+  {
+    "src": "../original/What Powers the Blade.mp4",
+    "start": 0,
+    "end": 158,
+    "out": "chapter0.mp4",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "6.583333",
+          "nb_frames": "158"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "6.583000",
+          "nb_frames": "310"
+        }
+      ],
+      "format": {
+        "duration": "6.583333"
+      }
+    }
+  },
+  {
+    "src": "../original/What Powers the Blade.mp4",
+    "start": 158,
+    "end": 826,
+    "out": "chapter1.mp4",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "27.833333",
+          "nb_frames": "668"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "27.833000",
+          "nb_frames": "1306"
+        }
+      ],
+      "format": {
+        "duration": "27.833333"
+      }
+    }
+  },
+  {
+    "src": "../original/What Powers the Blade.mp4",
+    "start": 826,
+    "end": 1265,
+    "out": "chapter2.mp4",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "18.291667",
+          "nb_frames": "439"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "18.291000",
+          "nb_frames": "859"
+        }
+      ],
+      "format": {
+        "duration": "18.291667"
+      }
+    }
+  },
+  {
+    "src": "../original/What Powers the Blade.mp4",
+    "start": 1265,
+    "end": 1975,
+    "out": "chapter3.mp4",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "29.583333",
+          "nb_frames": "710"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "29.583000",
+          "nb_frames": "1388"
+        }
+      ],
+      "format": {
+        "duration": "29.583333"
+      }
+    }
+  },
+  {
+    "src": "../original/What Powers the Blade.mp4",
+    "start": 1975,
+    "end": 2352,
+    "out": "chapter4.mp4",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "15.708333",
+          "nb_frames": "377"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "15.708000",
+          "nb_frames": "738"
+        }
+      ],
+      "format": {
+        "duration": "15.708333"
+      }
+    }
+  }
+]

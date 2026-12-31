@@ -1,0 +1,162 @@
+/// Sparks, smoke, dust and trails. Looks only: everything is worked out from an age and a named seed, so there is
+/// nothing to keep from step to step, and the rules of the game can't depend on it.
+///
+///     p.burst(g.seed, "coin", g.took_at, p.time - g.took_when, kit.Burst { color: kit.rgb(0xFFC928) })
+///     p.stream(g.seed, "fire", hearth, kit.Burst { look: .Smoke, falls: -0.6, life: 2.0, size: 0.3, bright: 1.0 })
+///     p.trail(g.last_places, 0.1, kit.rgb(0x60D0FF), 4.0)
+///     p.motes(g.seed, "dust", hero, kit.vec3(12.0, 4.0, 12.0), 60, kit.rgb(0xFFE9C0), 1.0)
+namespace kit
+
+@derive(Copy, Eq, Show)
+pub enum Look {
+    /// Bright and pointed; drawn out along the way it flies.
+    Spark
+    /// Soft and thick; lit by the sun, and it hides what is behind it.
+    Smoke
+    /// A small soft dot.
+    Dust
+}
+
+/// One little picture that always faces the camera.
+@derive(Copy, Eq, Show)
+pub struct Sprite {
+    pub look: Look = Look.Dust
+    pub at: Vec3
+    /// Where it was a moment ago: it is drawn out from there. As `at` for a round one.
+    pub tail: Vec3
+    /// Metres across.
+    pub size: f32 = 0.1
+    pub color: Color = Color { r: 255, g: 255, b: 255 }
+    /// 1 is as bright as white in the sun, from 3 on it spills over.
+    pub bright: f32 = 1.0
+    /// 1 there, 0 gone.
+    pub fade: f32 = 1.0
+    /// Which one of its kind: smoke that looks different each time.
+    pub kind: f32 = 0.0
+}
+
+@derive(Copy, Eq, Show)
+pub struct Burst {
+    pub look: Look = Look.Spark
+    pub count: u32 = 24
+    /// Metres a second at the start, for the fastest.
+    pub speed: f32 = 4.0
+    /// Seconds, for the longest.
+    pub life: f32 = 0.8
+    pub size: f32 = 0.06
+    pub color: Color = Color { r: 255, g: 210, b: 120 }
+    pub bright: f32 = 6.0
+    /// Metres a second, each second, downwards. Below 0 it rises.
+    pub falls: f32 = 9.8
+    /// Where they go, and how far they scatter from it: 0 all the same way, 1 every way.
+    pub way: Vec3 = Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+    pub spread: f32 = 1.0
+}
+
+pub fn Picture.sprite(mut p: Picture, s: Sprite) { p.sprites.push(s) }
+
+/// No picture needs more, and a mistake in a count shouldn't stop the game.
+priv const MOST: u32 = 2000
+
+/// One of them, `age` seconds after its start.
+priv fn flying(mut r: std.rand.Rng, at: Vec3, age: f32, b: Burst) -> Option<Sprite> {
+    // all numbers are drawn before anything is left out, so the others don't change
+    let any = vec3(r.range_f32(-1.0, 1.0), r.range_f32(-1.0, 1.0), r.range_f32(-1.0, 1.0)).unit_or(UP)
+    let (quick, long, kind) = (r.range_f32(0.35, 1.0), r.range_f32(0.5, 1.0), r.unit_f32())
+    let life = b.life * long
+    if !(age >= 0.0 && age < life) { return .None }
+    let go = b.way.unit().mix(any, b.spread.clamp(0.0, 1.0)).times(b.speed * quick)
+    let k = age / life
+    // the air slows it down
+    let place = at.plus(go.times(age * (1.0 - 0.4 * k))).minus(UP.times(0.5 * b.falls * age * age))
+    let was = (age - 0.03).max(0.0)
+    let tail = at.plus(go.times(was * (1.0 - 0.4 * was / life))).minus(UP.times(0.5 * b.falls * was * was))
+    let (size, fade) = match b.look {
+        .Spark => (b.size * (1.0 - 0.6 * k), 1.0 - k * k)
+        .Smoke => (b.size * (1.0 + 2.5 * k), (k * 8.0).min(1.0) * (1.0 - k))
+        .Dust => (b.size, (1.0 - k) * (k * 6.0).min(1.0))
+    }
+    .Some(Sprite { look: b.look, at: place, tail: if b.look == .Spark { tail } else { place }, size, color: b.color, bright: b.bright, fade, kind })
+}
+
+/// Everything at once, `age` seconds ago. Nothing before 0 and after its life.
+pub fn Picture.burst(mut p: Picture, seed: u64, name: str, at: Vec3, age: f32, b: Burst) {
+    if !(age >= 0.0 && age < b.life) { return }
+    let r = dice(seed, name)
+    for _ in 0..std.num.min(b.count, MOST) { if flying(mut r, at, age, b) is .Some(s) { p.sprites.push(s) } }
+}
+/// The same without an end: a thruster, a fire. All of it stays with `at`, so it moves along with it.
+pub fn Picture.stream(mut p: Picture, seed: u64, name: str, at: Vec3, b: Burst) {
+    if !(b.life > 0.0 && p.time.is_finite()) { return }
+    let count = std.num.min(b.count, MOST)
+    for i in 0..count {
+        // each begins again after its life, evenly spread, and flies another way each time
+        let t = p.time / b.life + i.to_f32() / count.to_f32()
+        // which time it flies; after thousands of years it is always the same
+        let round = t.floor().clamp(0.0, 1.0e12).to_u64() * 4096 + i.to_u64()
+        let r = dice(seed ^ std.rand.splitmix_mix(round), name)
+        if flying(mut r, at, (t - t.floor()) * b.life, b) is .Some(s) { p.sprites.push(s) }
+    }
+}
+/// A band through these places, the newest first; it gets thinner and fades towards the end.
+pub fn Picture.trail(mut p: Picture, points: [Vec3], width: f32, color: Color, bright: f32) {
+    if points.len() < 2 { return }
+    let last = (points.len() - 1).to_f32()
+    for i in 0..points.len() - 1 {
+        let k = 1.0 - i.to_f32() / last
+        p.sprite(Sprite { look: .Spark, at: points[i], tail: points[i + 1], size: width * (0.3 + 0.7 * k), color, bright, fade: k * k })
+    }
+}
+/// A ring of light, square to the way `turn` makes of ahead: a gate far away, a shockwave. Where it would be thinner than a
+/// pixel it gets fainter and stays whole, which a model that thin can't.
+pub fn Picture.ring(mut p: Picture, middle: Vec3, turn: Turn, radius: f32, width: f32, color: Color, bright: f32) {
+    let last = middle.plus(turn.apply(vec3(radius, 0.0, 0.0)))
+    for k in 1..=48u32 {
+        let a = k.to_f32() * std.f32.TAU / 48.0
+        let next = middle.plus(turn.apply(vec3(a.cos() * radius, a.sin() * radius, 0.0)))
+        p.sprite(Sprite { look: .Spark, at: next, tail: last, size: width, color, bright })
+        last = next
+    }
+}
+/// Little things that float slowly in a box of the size `room` round `middle`. They stay where they are in the world when
+/// the box moves, so it may follow the camera.
+pub fn Picture.motes(mut p: Picture, seed: u64, name: str, middle: Vec3, room: Vec3, count: u32, color: Color, bright: f32) {
+    let room = a_room(room)
+    let r = dice(seed, name)
+    for _ in 0..std.num.min(count, MOST) {
+        let (a, b, c) = (r.unit_f32(), r.unit_f32(), r.unit_f32())
+        let (speed, phase, size) = (r.range_f32(0.03, 0.15), r.range_f32(0.0, std.f32.TAU), r.range_f32(0.015, 0.04))
+        let sway = (p.time * speed * 4.0 + phase).sin() * 0.3
+        let at = vec3(floats_in(a, sway, middle.x, room.x), floats_in(b, p.time * speed, middle.y, room.y), floats_in(c, p.time * speed + sway, middle.z, room.z))
+        // softly in and out at the sides, or one would see them jump
+        let edge = vec3((at.x - middle.x).abs() / room.x, (at.y - middle.y).abs() / room.y, (at.z - middle.z).abs() / room.z)
+        let fade = ((0.5 - edge.x.max(edge.y).max(edge.z)) * 8.0).clamp(0.0, 1.0)
+        p.sprites.push(Sprite { look: .Dust, at, tail: at, size, color, bright, fade, kind: a })
+    }
+}
+/// Without a side of 0. One that is no number stays as it is, so that the game hears of it.
+priv fn a_room(r: Vec3) -> Vec3 { if r.is_finite() { vec3(r.x.abs().max(0.001), r.y.abs().max(0.001), r.z.abs().max(0.001)) } else { r } }
+priv fn floats_in(share: f32, gone: f32, middle: f32, room: f32) -> f32 {
+    middle - room * 0.5 + std.f32.rem_euclid(share * room + gone - middle + room * 0.5, room)
+}
+
+/// Loose pieces that tumble slowly in a box of the size `room` round `middle`: rocks far out, leaves, rubble that floats.
+/// Like `motes` they stay where they are in the world when the box moves. `small` and `big`: their sizes, in metres.
+/// Thousands of one shape are one draw. They throw no shadow.
+pub fn Picture.debris(mut p: Picture, seed: u64, name: str, shape: Shape, middle: Vec3, room: Vec3, count: u32, small: f32, big: f32, color: Color) {
+    let room = a_room(room)
+    let r = dice(seed, name)
+    for _ in 0..std.num.min(count, MOST * 4) {
+        let share = vec3(r.unit_f32(), r.unit_f32(), r.unit_f32())
+        let axis = vec3(r.range_f32(-1.0, 1.0), r.range_f32(-1.0, 1.0), r.range_f32(-1.0, 1.0)).unit_or(UP)
+        let (first, spin, k, shade) = (r.range_f32(0.0, std.f32.TAU), r.range_f32(-0.4, 0.4), r.unit_f32(), r.range_f32(0.7, 1.0))
+        // many small ones and few big ones
+        let size = small + (big - small) * k * k * k
+        let at = vec3(floats_in(share.x, 0.0, middle.x, room.x), floats_in(share.y, 0.0, middle.y, room.y), floats_in(share.z, 0.0, middle.z, room.z))
+        // they grow out of nothing at the sides, or one would see them jump
+        let edge = ((at.x - middle.x).abs() / room.x).max((at.y - middle.y).abs() / room.y).max((at.z - middle.z).abs() / room.z)
+        let there = ((0.5 - edge) * 10.0).clamp(0.0, 1.0)
+        if there <= 0.0 { continue }
+        p.add(Thing { shape, at, size: vec3(size, size, size).times(there), turn: turn_about(axis, first + spin * p.time), color: color.mix(rgb(0x000000), 1.0 - shade), casts: false })
+    }
+}

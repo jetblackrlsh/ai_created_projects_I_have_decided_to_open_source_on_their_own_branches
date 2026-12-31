@@ -1,0 +1,193 @@
+/// Pictures for what has none of its own. A game says `.Limestone`, and once the engine's picture of limestone has come, it
+/// lies on every box, ball and own shape of that stuff, and on models whose material is called so. Until then, and for
+/// stuffs without a file, the patterns of stuff.wgsl stand there. laid.wgsl puts them on.
+///
+/// A file is a .glb whose first material has a colour, a normal and a surface picture (closed in, rough, metal), square and
+/// all of one size, that go on without a seam on every side. The colour is a tint, however bright it is as a whole: on
+/// average a thing keeps the colour that the game gave it.
+namespace plain
+
+/// One that there is a file for. `metres`: how much of a wall its picture shows.
+priv struct Tiling { stuff: kit.Stuff, name: str, metres: f32 }
+priv fn tilings() -> [Tiling; 2] {
+    [Tiling { stuff: .Limestone, name: "limestone", metres: 2.0 }, Tiling { stuff: .Leaves, name: "leaves", metres: 1.0 }]
+}
+/// Pixels on a side; a larger file is made smaller as it comes. Beside 1024 one sees no difference from two metres on, and it
+/// takes a quarter of the memory and of the way here.
+priv const LAID_SIDE: u32 = 512
+/// So many different ones a game can show at once. A texture with layers has its room from the beginning.
+priv const MOST_LAID: u64 = 4
+/// Stuffs that the frame has a place for.
+priv const STUFFS: u64 = 16
+
+/// Those that a game uses, in the order in which it asked: the place is the layer.
+struct Laid {
+    /// Places in `tilings`.
+    asked: Vec<u64> = []
+    there: Vec<bool> = []
+    /// What brings the colour of each to a mean brightness of 1.
+    gains: Vec<f32> = []
+    /// The three decoded pictures of each, until all of them have come. None at all: it is on the card, or can't be used.
+    parts: Vec<Vec<Option<Vec<u8>>>> = []
+    /// Ticket, layer, and which of the three.
+    tickets: Vec<(u64, u64, u64)> = []
+    /// The two textures with layers. One pixel in two layers while nothing has come.
+    colors: u32 = 0
+    reliefs: u32 = 0
+    has_room: bool = false
+}
+
+/// What a thing is made of, as a number for the shader: those of `Stuff`, 14 for thin leaves and 15 for old limestone.
+fn look_of(t: kit.Thing) -> u32 {
+    if t.old && t.stuff == .Limestone { return 15 }
+    if t.thin && t.stuff == .Leaves { return 14 }
+    t.stuff.code()
+}
+/// A model or a figure has come with a material of this stuff and no pictures. Its file is asked for as long as the game wants any.
+fn Painter.brings(mut p: Painter, stuff: kit.Stuff) {
+    if !p.brought.contains(stuff) { p.brought.push(stuff) }
+    if p.pictured { p.needs(stuff) }
+}
+/// What the game wants now: the engine's pictures, or patterns.
+fn Painter.wants_pictured(mut p: Painter, pictured: bool) {
+    if pictured && !p.pictured { for stuff in p.brought.clone() { p.needs(stuff) } }
+    p.pictured = pictured
+}
+/// Something of this stuff is in the picture. The first time its file is asked for.
+fn Painter.needs(mut p: Painter, stuff: kit.Stuff) {
+    let all = tilings()
+    for i in 0..all.len() {
+        if all[i].stuff != stuff || p.laid.asked.contains(i) || p.laid.asked.len() >= MOST_LAID { continue }
+        p.laid.asked.push(i)
+        p.laid.there.push(false)
+        p.laid.gains.push(1.0)
+        p.laid.parts.push([.None, .None, .None])
+    }
+}
+/// The file of the `k`-th one that was asked for, below the folder of files.
+fn Painter.surface_file(p: Painter, k: u64) -> str { if k < p.laid.asked.len() { "engine/surfaces/${tilings()[p.laid.asked[k]].name}.glb" } else { "" } }
+
+/// Its file has come. `asker`: its number among all files. These files are the engine's, not the game's: with one that can't be used
+/// the pattern stays, and the game goes on.
+fn Painter.surface_came(mut p: Painter, k: u64, m: model.Model, asker: u64) {
+    if k >= p.laid.asked.len() { return }
+    if m.materials.is_empty() { return }
+    let wanted = pictures_of(m, 0)
+    if wanted[0].is_none() || wanted[1].is_none() || wanted[2].is_none() { return }
+    for part in 0..3u64 {
+        let .Some(i) = wanted[part] else { continue }
+        let ticket = p.tickets.len()
+        p.tickets.push([])
+        p.asked.push(asker)
+        p.laid.tickets.push((ticket, k, part))
+        let use_as: texture.Use = if part == 0 { .Color } else if part == 1 { .Normal } else { .Data }
+        p.jobs.push(texture.job(ticket.to_u32(), m.images[i].bytes, use_as, LAID_SIDE))
+    }
+}
+/// Every size from the whole picture down to one pixel, as the textures with layers have them.
+priv fn fits(head: texture.Info) -> bool {
+    let side = LAID_SIDE
+    for l in head.levels {
+        if side == 0 || l.width != side || l.height != side { return false }
+        side = side / 2
+    }
+    side == 0
+}
+/// Whether this decoded picture belongs to a surface; then it is dealt with. `whole`: all of it is there. If it can't be used, the
+/// other two of its surface are let go, and the pattern stays.
+fn Painter.surface_picture(mut p: Painter, head: texture.Info, result: [u8], whole: bool) -> bool {
+    let mine: Option<(u64, u64)> = .None
+    for (ticket, layer, part) in p.laid.tickets { if ticket == head.ticket.to_u64() { mine = .Some((layer, part)) } }
+    let .Some((layer, part)) = mine else { return false }
+    // nothing is waited for any more: it is on the card, or one of the three was no good
+    if p.laid.parts[layer].is_empty() { return true }
+    if !whole || !fits(head) {
+        p.laid.parts[layer] = []
+        return true
+    }
+    p.laid.parts[layer][part] = .Some(result.to_vec())
+    for one in p.laid.parts[layer] { if one.is_none() { return true } }
+    let parts = std.mem.replace(mut p.laid.parts[layer], [])
+    let color = std.mem.replace(mut parts[0], .None) ?? []
+    let relief = std.mem.replace(mut parts[1], .None) ?? []
+    let more = std.mem.replace(mut parts[2], .None) ?? []
+    p.laid_room(head.levels.len().to_u32())
+    let uneven: Vec<f32> = []
+    for i in 0..head.levels.len() {
+        let l = head.levels[i]
+        uneven = leaning(relief[l.offset..], uneven, l.width.to_u64(), l.height.to_u64())
+        let (from, to) = (l.offset, l.offset + l.width.to_u64() * l.height.to_u64() * 4)
+        let at = from
+        while at < to {
+            color[at + 3] = more[at]
+            relief[at + 2] = rougher(more[at + 1], uneven[(at - from) / 4], relief[at], relief[at + 1])
+            relief[at + 3] = more[at + 2]
+            at += 4
+        }
+        p.out.write_texture(p.laid.colors, i.to_u32(), layer.to_u32(), l.width, l.height, l.width * 4, color[from..to])
+        p.out.write_texture(p.laid.reliefs, i.to_u32(), layer.to_u32(), l.width, l.height, l.width * 4, relief[from..to])
+    }
+    // the smallest size is one pixel, the mean of them all
+    let end = color.len() - 4
+    let mean = kit.Color { r: color[end], g: color[end + 1], b: color[end + 2] }.light()
+    p.laid.gains[layer] = (1.0 / (mean.x * 0.2126 + mean.y * 0.7152 + mean.z * 0.0722).max(0.05)).min(8.0)
+    p.laid.there[layer] = true
+    true
+}
+priv fn slope(v: u8) -> f32 { v.to_f32() / 127.5 - 1.0 }
+/// How much a surface leans, squared, on average over each pixel of this size: at first what the pixel itself says, then from
+/// the four that have become one. `wide` and `high` are of this size.
+fn leaning(relief: [u8], before: [f32], wide: u64, high: u64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(wide * high)
+    if before.is_empty() {
+        for i in 0..wide * high { let (x, y) = (slope(relief[i * 4]), slope(relief[i * 4 + 1])) ; out.push(x * x + y * y) }
+        return out
+    }
+    for y in 0..high { for x in 0..wide {
+        let at = y * wide * 4 + x * 2
+        out.push((before[at] + before[at + 1] + before[at + wide * 2] + before[at + wide * 2 + 1]) * 0.25)
+    } }
+    out
+}
+/// From afar the relief is finer than a pixel and its picture goes flat; it would shine like something smooth and glitter
+/// when it moves. What the relief lost is added to the roughness.
+fn rougher(rough: u8, leaned: f32, x: u8, y: u8) -> u8 {
+    let (sx, sy) = (slope(x), slope(y))
+    let lost = (leaned - sx * sx - sy * sy).max(0.0).min(0.5)
+    if lost < 0.0005 { return rough }
+    let a = rough.to_f32() / 255.0
+    // the light's own measure is the roughness squared, and squared once more where widths are added
+    ((a * a * a * a + lost).sqrt().sqrt().min(1.0) * 255.0 + 0.5).to_u8()
+}
+/// Room on the card, once the first one is there: a game without any keeps two pixels.
+priv fn Painter.laid_room(mut p: Painter, mips: u32) {
+    if p.laid.has_room { return }
+    p.laid.has_room = true
+    if p.wide > 0 { p.free_seen_groups() }
+    p.out.free(p.laid.colors)
+    p.out.free(p.laid.reliefs)
+    p.laid_textures(LAID_SIDE, MOST_LAID.to_u32(), mips)
+    if p.wide > 0 { p.seen_groups() }
+}
+fn Painter.laid_textures(mut p: Painter, side: u32, layers: u32, mips: u32) {
+    p.laid.colors = p.next
+    p.laid.reliefs = p.next + 1
+    p.next += 2
+    p.out.texture(p.laid.colors, side, side, layers, mips, .Rgba8Srgb, render.SAMPLED)
+    p.out.texture(p.laid.reliefs, side, side, layers, mips, .Rgba8, render.SAMPLED)
+}
+/// For the frame, four for each stuff: its layer and one more, 0 for none; how many pictures go on a metre; its gain; 0.
+fn Painter.laid_floats(p: Painter, wanted: bool) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(STUFFS * 4, 0.0f32)
+    if !p.ease.laid || !wanted { return out }
+    let all = tilings()
+    for k in 0..p.laid.asked.len() {
+        if !p.laid.there[k] { continue }
+        let t = all[p.laid.asked[k]]
+        let place = t.stuff.code().to_u64() * 4
+        out[place] = k.to_f32() + 1.0
+        out[place + 1] = 1.0 / t.metres
+        out[place + 2] = p.laid.gains[k]
+    }
+    out
+}

@@ -1,0 +1,40 @@
+namespace game
+test "late jump fails" {
+ let g=Play {stage:1,wave:2,phase:92}
+ let s=kit.Sound.new(registered())
+ fight(mut g,kit.Input {now:kit.Moves {held:kit.holding([5])}},mut s)
+ assert g.hp==3
+}
+test "early jump clears low wave" {
+ let g=Play {stage:1,wave:2,phase:92,jump:23}
+ let s=kit.Sound.new(registered())
+ fight(mut g,kit.Input {},mut s)
+ assert g.hp==4
+}
+test "prayer needs a new press" {
+ let g=Play {stage:3,phase:120}
+ let s=kit.Sound.new(registered())
+ let m=kit.Moves {held:kit.holding([4])}
+ fight(mut g,kit.Input {now:m},mut s)
+ assert g.hp==4
+ assert g.good
+}
+test "checkpoint" {
+ let g=Play {stage:2,hp:0,bank:720,points:900}
+ reset(mut g)
+ assert g.points==720
+ assert g.hp==4
+ assert g.stage==2
+}
+test "aiming is insufficient without praying" {
+ let g=Play {stage:3,phase:120}
+ let s=kit.Sound.new(registered())
+ fight(mut g,kit.Input {},mut s)
+ assert g.hp==3
+}
+test "wrong lane loses light" {
+ let g=Play {stage:1,phase:128,slash:18}
+ let s=kit.Sound.new(registered())
+ fight(mut g,kit.Input {},mut s)
+ assert g.hp==3
+}

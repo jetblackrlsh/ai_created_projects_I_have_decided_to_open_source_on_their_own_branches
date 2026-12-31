@@ -1,0 +1,179 @@
+# Written by orc play --auto
+seed 1
+level medium
+hold begin 1
+wait 1
+hold begin 1
+wait 9
+hold left 1
+wait 160
+hold right 1
+wait 126
+hold right 1
+wait 124
+hold left 1
+wait 122
+hold right 1
+wait 120
+hold left 1
+wait 19
+hold left 1
+wait 98
+hold right 1
+wait 116
+hold left 1
+wait 114
+hold right 1
+wait 19
+hold right 1
+wait 92
+hold left 1
+wait 174
+hold begin 1
+wait 9
+hold left 1
+wait 109
+hold strike 1
+wait 49
+hold right 1
+wait 75
+hold strike 1
+wait 49
+hold left 1
+wait 58
+hold jump 1
+wait 60
+hold right 1
+wait 19
+hold right 1
+wait 51
+hold strike 1
+wait 49
+hold left 1
+wait 69
+hold strike 1
+wait 49
+hold left 1
+wait 67
+hold strike 1
+wait 49
+hold right 1
+wait 19
+hold right 1
+wait 30
+hold jump 1
+wait 60
+hold left 1
+wait 63
+hold strike 1
+wait 49
+hold right 1
+wait 61
+hold strike 1
+wait 49
+hold left 1
+wait 19
+hold left 1
+wait 39
+hold strike 1
+wait 49
+hold right 1
+wait 42
+hold jump 1
+wait 60
+hold left 1
+wait 55
+hold strike 1
+wait 49
+hold right 1
+wait 19
+hold right 1
+wait 33
+hold strike 1
+wait 113
+hold begin 1
+wait 9
+hold right 1
+wait 202
+hold jump 1
+wait 60
+hold left 1
+wait 19
+hold left 1
+wait 92
+hold right 1
+wait 19
+hold right 1
+wait 199
+hold left 1
+wait 45
+hold jump 1
+wait 60
+hold right 1
+wait 207
+hold left 1
+wait 19
+hold left 1
+wait 118
+hold jump 1
+wait 157
+hold right 1
+wait 19
+hold right 1
+wait 74
+hold left 1
+wait 19
+hold left 1
+wait 72
+hold right 1
+wait 19
+hold right 1
+wait 9
+hold jump 1
+wait 213
+hold begin 1
+wait 111
+hold strike 1
+wait 49
+hold left 1
+wait 67
+hold strike 1
+wait 49
+hold right 1
+wait 19
+hold right 1
+wait 45
+hold strike 1
+wait 49
+hold left 1
+wait 63
+hold strike 1
+wait 49
+hold left 1
+wait 61
+hold strike 1
+wait 49
+hold right 1
+wait 59
+hold strike 1
+wait 49
+hold right 1
+wait 57
+hold strike 1
+wait 49
+hold left 1
+wait 55
+hold strike 1
+wait 49
+hold right 1
+wait 53
+hold strike 1
+wait 112
+expect state = won
+expect level = 4
+expect wave = 9
+expect hp = 4
+expect score >= 20000
+expect reel = 5
+expect sound.parry >= 17
+expect sound.pray = 1

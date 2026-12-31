@@ -1,0 +1,32 @@
+[
+  {
+    "src": "../original/What Powers the Blade.mp4",
+    "start": 0,
+    "end": 158,
+    "out": "chapter0.mp4"
+  },
+  {
+    "src": "../original/What Powers the Blade.mp4",
+    "start": 158,
+    "end": 826,
+    "out": "chapter1.mp4"
+  },
+  {
+    "src": "../original/What Powers the Blade.mp4",
+    "start": 826,
+    "end": 1265,
+    "out": "chapter2.mp4"
+  },
+  {
+    "src": "../original/What Powers the Blade.mp4",
+    "start": 1265,
+    "end": 1975,
+    "out": "chapter3.mp4"
+  },
+  {
+    "src": "../original/What Powers the Blade.mp4",
+    "start": 1975,
+    "end": 2352,
+    "out": "chapter4.mp4"
+  }
+]

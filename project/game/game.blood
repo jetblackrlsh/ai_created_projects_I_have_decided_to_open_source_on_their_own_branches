@@ -1,0 +1,167 @@
+namespace game
+
+pub struct Play {
+ state:kit.State=.Menu
+ stage:u32=0
+ quick:bool=false
+ ready:bool=false
+ ticks:u32=0
+ phase:u32=0
+ wave:u32=0
+ hp:u32=4
+ points:u32=0
+ bank:u32=0
+ chain:u32=0
+ flash:u32=0
+ hit:u32=0
+ freeze:u32=0
+ slash:u32=0
+ jump:u32=0
+ delay:u32=0
+ z:f32=0.0
+ lane:f32=0.0
+ clear:u32=0
+ good:bool=false
+ perfect:bool=false
+}
+fn reset(mut g:Play) {g=Play {state:.Playing,quick:g.quick,stage:g.stage,points:g.bank,bank:g.bank}}
+fn total(n:u32)->u32 {if n==0 {10} else if n==1 {13} else if n==2 {15} else {9}}
+fn goal(g:Play)->f32 {
+ let path:[f32;19]=[-1.0,0.0,1.0,0.0,1.0,-1.0,0.0,-1.0,1.0,0.0,-1.0,1.0,0.0,1.0,-1.0,0.0,-1.0,1.0,0.0]
+ path[((g.wave+g.stage*5)%19).to_u64()]*3.5
+}
+fn sweep(g:Play)->bool {(g.stage==1 && g.wave%4==2) || (g.stage==2 && g.wave%4==1)}
+fn dodge(g:Play)->bool {g.stage==2 && g.wave%4!=1 && g.wave%4!=3}
+fn parry(g:Play)->bool {g.stage==1 && !sweep(g)}
+fn beat(g:Play)->u32 {
+ let times:[u32;4]=[102,97,90,89]
+ times[g.stage.to_u64()]-g.wave*2+if g.wave==0 {32u32} else {0u32}
+}
+fn cue(mut s:kit.Sound,k:u32) {s.play(.Own(k),kit.How {loud:0.83})}
+fn fight(mut g:Play,i:kit.Input,mut s:kit.Sound) {
+ let a=beat(g)
+ g.phase+=1
+ let t=g.phase
+ let aim=goal(g)
+ if g.delay>0 {g.delay-=1}
+ if i.pressed(0) || i.pressed(1) || g.delay==0 && (i.holds(0) || i.holds(1)) {
+  g.lane=(g.lane+i.axis(0,1)*3.5).clamp(-3.5,3.5)
+  g.delay=19
+ }
+ g.z+=(g.lane-g.z).clamp(-0.38,0.38)
+ if g.slash>0 {g.slash-=1}
+ if g.jump>0 {g.jump-=1}
+ if t+32==a {cue(mut s,3)}
+ if g.stage!=3 && i.pressed(5) && g.jump==0 {g.jump=50 ; cue(mut s,2)}
+ if (parry(g) || g.stage==3) && g.slash==0 && (i.pressed(4) || parry(g) && i.holds(4) && t+15==a) {
+  g.slash=30
+  cue(mut s,2)
+ }
+ if t==a {
+  let d=(g.z-aim).abs()
+  let ok=if sweep(g) {g.jump>=10 && g.jump<=44} else if dodge(g) {d>1.68} else if g.stage==3 || parry(g) {d<1.06 && g.slash>=6} else {d<1.06}
+  let fine=if sweep(g) {g.jump>=21 && g.jump<=32} else if dodge(g) {d>4.0} else if parry(g) || g.stage==3 {g.slash>=18 && g.slash<=24} else {d<0.11}
+  g.good=ok
+  g.perfect=ok && fine
+  if ok {
+   g.chain+=1
+   g.points+=100+25*std.num.min(g.chain,10u32)+if fine {125u32} else {0u32}
+   g.flash=22
+   if parry(g) || g.stage==3 {g.freeze=4 ; cue(mut s,4)}
+   else {cue(mut s,5)}
+  } else {
+   g.hit=22
+   g.chain=0
+   g.hp-=1
+   s.play(.Hit,kit.How {})
+   if g.hp==0 {g.state=.Lost}
+  }
+ }
+ if t>=a+27 {
+  if g.good {g.wave+=1}
+  g.phase=0
+  g.good=false
+  if g.wave==total(g.stage) {
+   g.clear=72
+   g.points+=g.hp*250
+   s.play(.Win,kit.How {loud:0.45})
+  }
+ }
+}
+fn registered()->kit.About {
+ kit.about("What Powers the Blade")
+  .model("micheal.glb").model("healer.glb").model("elder.glb").model("crone.glb")
+  .model("west.glb").model("east.glb").model("sword.glb").model("arcade.glb").model("city.glb")
+  .loop_file("sky","sky.wav").channel("sky",.Music)
+  .loop_file("night","night.wav").channel("night",.Music)
+  .sound_file("wing","wing.wav").sound_file("warn","warn.wav")
+  .sound_file("parry","parry.wav").sound_file("light","light.wav")
+  .sound_file("call","call.wav").channel("call",.Dialogue)
+  .sound_file("taunt","taunt.wav").channel("taunt",.Dialogue)
+  .sound_file("soul","soul.wav").channel("soul",.Dialogue)
+  .sound_file("pray","pray.wav").channel("pray",.Dialogue)
+  .action("left",["KeyA","ArrowLeft"]).action("right",["KeyD","ArrowRight"])
+  .action("begin",["Enter"]).action("retry",["KeyR"])
+  .action("strike",["Space"]).action("jump",["KeyJ","ShiftLeft"])
+  .action("title",["KeyT"]).action("arcade",["KeyQ"])
+}
+impl kit.Game for Play {
+ fn about()->kit.About {registered()}
+ fn meshes(_level:u32)->Vec<kit.Mesh> {[]}
+ fn start(_seed:u64,_level:u32)->Self {Play {}}
+ fn state(g:Self)->kit.State {g.state}
+ fn numbers(g:Self,mut n:kit.Numbers) {
+  n.count("level",g.stage.to_i64()+1)
+  n.count("hp",g.hp.to_i64())
+  n.count("wave",g.wave.to_i64())
+  n.count("score",g.points.to_i64())
+  n.count("chain",g.chain.to_i64())
+  n.count("phase",g.phase.to_i64())
+  n.number("z",g.z)
+  n.count("reel",if g.quick {0i64} else if g.state==.Won {5i64} else if g.ready {g.stage.to_i64()+1} else {0i64})
+ }
+ fn step(mut g:Self,i:kit.Input,mut s:kit.Sound) {
+  if i.pressed(6) {g=Play {} ; return}
+  if g.state==.Menu || g.state==.Won {
+   g.ticks+=1
+   if i.pressed(2) || i.pressed(7) {g=Play {quick:i.pressed(7),state:.Playing,ready:true,delay:1}}
+   return
+  }
+  if i.pressed(3) || g.state==.Lost && i.pressed(2) {reset(mut g) ; return}
+  if g.state==.Lost {return}
+  if g.ready {
+   if g.delay>0 {g.delay=0 ; return}
+   if i.pressed(2) {reset(mut g)}
+   return
+  }
+  if g.clear>0 {
+   g.clear-=1
+   if g.clear==0 {
+    if g.stage==3 {g.state=.Won}
+    else {g=Play {state:.Playing,quick:g.quick,ready:true,stage:g.stage+1,points:g.points,bank:g.points,delay:1}}
+   }
+   return
+  }
+  s.hold(.Own(if g.stage<2 {0u32} else {1u32}),kit.How {loud:0.42})
+  if g.freeze>0 {g.freeze-=1 ; return}
+  g.ticks+=1
+  if g.hit>0 {g.hit-=1}
+  if g.flash>0 {g.flash-=1}
+  if g.ticks==3 {cue(mut s,6+g.stage)}
+  fight(mut g,i,mut s)
+ }
+ fn auto(g:Self)->Option<kit.Moves> {
+  let held:u32=0
+  let a=beat(g)
+  let t=g.phase+1
+  if g.state==.Menu || g.ready && g.delay==0 {held=kit.holding([2])}
+  else if g.clear==0 && g.freeze==0 {
+   let target=if dodge(g) {if goal(g)<0.0 {3.5f32} else {-3.5f32}} else {goal(g)}
+   if t>=10 && (g.lane-target).abs()>0.1 && g.delay==0 {held=kit.holding([if g.lane>target {0u32} else {1u32}])}
+   if sweep(g) && t+24==a {held|=kit.holding([5])}
+   if (parry(g) || g.stage==3) && t+9==a {held|=kit.holding([4])}
+  }
+  .Some(kit.Moves {held})
+ }
+ fn draw(g:Self,mut p:kit.Picture) {scene(g,mut p) ; hud(g,mut p.words)}
+}
