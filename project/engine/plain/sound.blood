@@ -1,0 +1,41 @@
+/// What a game wants heard, for the page and the tools (cli/CONTRACT.md, "Sound"): which sounds there are, the samples of
+/// each, and what the last step asked for.
+namespace plain
+
+fn sounds_json(about: kit.About) -> str {
+    let (w, odd) = (std.json.Writer.new(), about.odd_sounds())
+    w.begin_array()
+    for (name, made) in about.all_sounds() {
+        w.begin_object()
+        w.key("name") ; w.str(name)
+        w.key("loops") ; w.bool(made.goes_on())
+        // what is a tune stays in tune; feet and blows are a little different each time. A file is heard as it was made
+        w.key("vary") ; w.f64(match made { .Tone(t) => if t.like.is_tune() { 0.0 } else { 0.03 }, _ => 0.0 })
+        if made is .File(file, _) { w.key("file") ; w.str(file) }
+        if made is .Part(file, from, long) { w.key("file") ; w.str(file) ; w.key("from") ; w.f64(from.to_f64()) ; w.key("long") ; w.f64(long.to_f64()) }
+        if about.preloaded(name) { w.key("preload") ; w.bool(true) }
+        let ch = about.sound_channel(name)
+        if ch != .Sfx { w.key("channel") ; w.str(ch.name()) }
+        w.end_object()
+    }
+    // what `about` asks of a sound and can't be: the page passes it over, the tools tell it
+    for (name, wrong) in odd { w.begin_object() ; w.key("name") ; w.str(name) ; w.key("wrong") ; w.str(wrong) ; w.end_object() }
+    w.end_array()
+    w.finish()
+}
+/// JSON: the sounds in their order. Needs no game that runs.
+pub fn sounds<G: kit.Game>(mut out: [u8]) -> u32 { give(mut out, std.bytes.of_str(sounds_json(G.about()))) }
+/// The samples of the `i`-th, 48,000 a second, one channel. Nothing after the last, and for a file. Needs no game that runs, so a worker of
+/// its own can do it.
+pub fn sound<G: kit.Game>(i: u32, mut out: [f32]) -> u32 {
+    let all = G.about().all_sounds()
+    if i.to_u64() >= all.len() { return 0 }
+    match all[i.to_u64()].1 { .Tone(t) => give_floats(mut out, make(t)), _ => 0 }
+}
+/// What the last step asked for, a line each. Reading it changes nothing.
+pub fn heard<G: kit.Game + std.Storable>(h: u64, mut out: [u8]) -> u32 {
+    let s = std.hot.box_take<Stage<G>>(h)
+    let text = s.run.sound.lines().to_owned()
+    std.hot.box_put(h, move s)
+    give(mut out, std.bytes.of_str(text))
+}

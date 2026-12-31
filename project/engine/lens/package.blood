@@ -1,0 +1,6 @@
+/// What a lens and an eye do to a finished picture, each a pass of its own. So far: how much of the sky each point sees, and sharpening.
+Package {
+    name: "lens"
+    caps: []
+    deps: [Dep { name: "render" }]
+}

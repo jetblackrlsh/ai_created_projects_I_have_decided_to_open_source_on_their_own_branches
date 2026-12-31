@@ -1,0 +1,79 @@
+/// Vectors, and the camera that a picture is taken with.
+namespace render
+
+@derive(Copy)
+pub struct Vec3 { pub x: f32, pub y: f32, pub z: f32 }
+
+pub fn vec3(x: f32, y: f32, z: f32) -> Vec3 { Vec3 { x, y, z } }
+pub fn Vec3.add(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z } }
+pub fn Vec3.sub(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
+pub fn Vec3.scale(a: Vec3, k: f32) -> Vec3 { Vec3 { x: a.x * k, y: a.y * k, z: a.z * k } }
+pub fn Vec3.dot(a: Vec3, b: Vec3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+pub fn Vec3.cross(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x } }
+pub fn Vec3.length(a: Vec3) -> f32 { a.dot(a).sqrt() }
+pub fn Vec3.unit(a: Vec3) -> Vec3 {
+    let n: f32 = a.length()
+    if n > 0.0 { a.scale(1.0 / n) } else { Vec3 { x: 0.0, y: 1.0, z: 0.0 } }
+}
+
+/// A camera at a world position, in metres. Everything is drawn relative to it, so positions stay
+/// precise far from the world's centre.
+@derive(Copy)
+pub struct Camera {
+    pub at: Vec3
+    /// Turn about the vertical in radians. 0 looks north (-z), positive turns left.
+    pub yaw: f32
+    /// Up is positive.
+    pub pitch: f32
+    /// The vertical field of view, in radians.
+    pub fov: f32
+    pub aspect: f32
+}
+
+pub const NEAR_M: f32 = 0.1
+
+pub fn Camera.forward(c: Camera) -> Vec3 {
+    Vec3 { x: -c.yaw.sin() * c.pitch.cos(), y: c.pitch.sin(), z: -c.yaw.cos() * c.pitch.cos() }
+}
+pub fn Camera.right(c: Camera) -> Vec3 { Vec3 { x: c.yaw.cos(), y: 0.0, z: -c.yaw.sin() } }
+
+/// Column by column: camera-relative metres to clip space. Depth is reversed (1 near, 0 infinitely
+/// far), which keeps distant ground from flickering.
+pub fn Camera.view_proj(c: Camera) -> [f32; 16] { c.shifted_proj(0.0, 0.0) }
+
+/// The same with the picture moved by (jx, jy) in clip space, less than a pixel.
+pub fn Camera.shifted_proj(c: Camera, jx: f32, jy: f32) -> [f32; 16] {
+    let (r, f) = (c.right(), c.forward())
+    let u = r.cross(f)
+    let sy: f32 = 1.0 / (c.fov * 0.5).tan()
+    let sx: f32 = sy / c.aspect
+    [
+        r.x * sx + jx * f.x, u.x * sy + jy * f.x, 0.0, f.x,
+        r.y * sx + jx * f.y, u.y * sy + jy * f.y, 0.0, f.y,
+        r.z * sx + jx * f.z, u.z * sy + jy * f.z, 0.0, f.z,
+        0.0, 0.0, NEAR_M, 0.0,
+    ]
+}
+
+/// Whether a camera-relative box may be in view.
+pub fn Camera.sees(c: Camera, lo: Vec3, hi: Vec3) -> bool {
+    let (r, f) = (c.right(), c.forward())
+    let u = r.cross(f)
+    let ty: f32 = (c.fov * 0.5).tan()
+    let tx: f32 = ty * c.aspect
+    let planes: [Vec3; 5] = [f, f.scale(tx).add(r), f.scale(tx).sub(r), f.scale(ty).add(u), f.scale(ty).sub(u)]
+    for n in planes {
+        // The box corner furthest along the plane's normal.
+        let far = Vec3 { x: if n.x > 0.0 { hi.x } else { lo.x }, y: if n.y > 0.0 { hi.y } else { lo.y }, z: if n.z > 0.0 { hi.z } else { lo.z } }
+        if n.dot(far) < 0.0 { return false }
+    }
+    true
+}
+
+/// Four numbers for a shader.
+pub fn push4(mut b: std.bytes.Bytes, v: Vec3, w: f32) {
+    b.push_u32_le(v.x.to_bits())
+    b.push_u32_le(v.y.to_bits())
+    b.push_u32_le(v.z.to_bits())
+    b.push_u32_le(w.to_bits())
+}

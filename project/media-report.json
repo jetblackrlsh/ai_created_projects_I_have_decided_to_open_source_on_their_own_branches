@@ -1,0 +1,922 @@
+[
+  {
+    "src": "cruise.wav",
+    "out": "assets/cruise.mp3",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "15.208345"
+        }
+      ],
+      "format": {
+        "duration": "15.208345"
+      }
+    }
+  },
+  {
+    "src": "funk.wav",
+    "out": "assets/funk.mp3",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "36.791678"
+        }
+      ],
+      "format": {
+        "duration": "36.791678"
+      }
+    }
+  },
+  {
+    "src": "heat.wav",
+    "out": "assets/heat.mp3",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "49.208345"
+        }
+      ],
+      "format": {
+        "duration": "49.208345"
+      }
+    }
+  },
+  {
+    "src": "smack.wav",
+    "out": "assets/smack.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "1.500000"
+        }
+      ],
+      "format": {
+        "duration": "1.500000"
+      }
+    }
+  },
+  {
+    "src": "swipe.wav",
+    "out": "assets/swipe.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "1.000000"
+        }
+      ],
+      "format": {
+        "duration": "1.000000"
+      }
+    }
+  },
+  {
+    "src": "ding.wav",
+    "out": "assets/ding.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "1.583333"
+        }
+      ],
+      "format": {
+        "duration": "1.583333"
+      }
+    }
+  },
+  {
+    "src": "flame.wav",
+    "out": "assets/flame.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "2.416667"
+        }
+      ],
+      "format": {
+        "duration": "2.416667"
+      }
+    }
+  },
+  {
+    "src": "roar.wav",
+    "out": "assets/roar.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "3.416667"
+        }
+      ],
+      "format": {
+        "duration": "3.416667"
+      }
+    }
+  },
+  {
+    "src": "clank.wav",
+    "out": "assets/clank.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "1.583333"
+        }
+      ],
+      "format": {
+        "duration": "1.583333"
+      }
+    }
+  },
+  {
+    "src": "motor.wav",
+    "out": "assets/motor.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "3.000000"
+        }
+      ],
+      "format": {
+        "duration": "3.000000"
+      }
+    }
+  },
+  {
+    "src": "siren.wav",
+    "out": "assets/siren.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "1.500000"
+        }
+      ],
+      "format": {
+        "duration": "1.500000"
+      }
+    }
+  },
+  {
+    "src": "../../audio/1M.npy",
+    "out": "assets/fun.wav",
+    "rate": 24000,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "0.917333"
+        }
+      ],
+      "format": {
+        "duration": "0.917333"
+      }
+    }
+  },
+  {
+    "src": "../../audio/2B.npy",
+    "out": "assets/scenery.wav",
+    "rate": 24000,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "1.365333"
+        }
+      ],
+      "format": {
+        "duration": "1.365333"
+      }
+    }
+  },
+  {
+    "src": "../../audio/66B.npy",
+    "out": "assets/doing.wav",
+    "rate": 24000,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "1.088000"
+        }
+      ],
+      "format": {
+        "duration": "1.088000"
+      }
+    }
+  },
+  {
+    "src": "../../audio/72B.npy",
+    "out": "assets/back.wav",
+    "rate": 24000,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "0.682667"
+        }
+      ],
+      "format": {
+        "duration": "0.682667"
+      }
+    }
+  },
+  {
+    "src": "../../audio/74B.npy",
+    "out": "assets/again.wav",
+    "rate": 24000,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "1.045333"
+        }
+      ],
+      "format": {
+        "duration": "1.045333"
+      }
+    }
+  },
+  {
+    "src": "../../audio/77M.npy",
+    "out": "assets/coffee.wav",
+    "rate": 24000,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "1.749333"
+        }
+      ],
+      "format": {
+        "duration": "1.749333"
+      }
+    }
+  },
+  {
+    "src": "../../audio/81B.npy",
+    "out": "assets/hold.wav",
+    "rate": 24000,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "0.768000"
+        }
+      ],
+      "format": {
+        "duration": "0.768000"
+      }
+    }
+  },
+  {
+    "src": "../../audio/90M.npy",
+    "out": "assets/move.wav",
+    "rate": 24000,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "0.597333"
+        }
+      ],
+      "format": {
+        "duration": "0.597333"
+      }
+    }
+  },
+  {
+    "src": "../../audio/122B.npy",
+    "out": "assets/push.wav",
+    "rate": 24000,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "0.533333"
+        }
+      ],
+      "format": {
+        "duration": "0.533333"
+      }
+    }
+  },
+  {
+    "src": "../../audio/124B.npy",
+    "out": "assets/getback.wav",
+    "rate": 24000,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "0.938667"
+        }
+      ],
+      "format": {
+        "duration": "0.938667"
+      }
+    }
+  },
+  {
+    "src": "../../audio/127B.npy",
+    "out": "assets/go.wav",
+    "rate": 24000,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "0.981333"
+        }
+      ],
+      "format": {
+        "duration": "0.981333"
+      }
+    }
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 0,
+    "end": 248,
+    "out": "cinema/s0-0.mp4",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "10.333333",
+          "nb_frames": "248"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "10.333000",
+          "nb_frames": "486"
+        }
+      ],
+      "format": {
+        "duration": "10.333333"
+      }
+    }
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 248,
+    "end": 365,
+    "out": "cinema/s1-0.mp4",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "4.875000",
+          "nb_frames": "117"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "4.875000",
+          "nb_frames": "230"
+        }
+      ],
+      "format": {
+        "duration": "4.875000"
+      }
+    }
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 1201,
+    "end": 1249,
+    "out": "cinema/s1-1.mp4",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "2.000000",
+          "nb_frames": "48"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "2.000000",
+          "nb_frames": "95"
+        }
+      ],
+      "format": {
+        "duration": "2.000000"
+      }
+    }
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 1408,
+    "end": 1588,
+    "out": "cinema/s1-2.mp4",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "7.500000",
+          "nb_frames": "180"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "7.500000",
+          "nb_frames": "353"
+        }
+      ],
+      "format": {
+        "duration": "7.500000"
+      }
+    }
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 2187,
+    "end": 2380,
+    "out": "cinema/s1-3.mp4",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "8.041667",
+          "nb_frames": "193"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "8.041000",
+          "nb_frames": "378"
+        }
+      ],
+      "format": {
+        "duration": "8.041667"
+      }
+    }
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 3150,
+    "end": 3498,
+    "out": "cinema/s1-4.mp4",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "14.500000",
+          "nb_frames": "348"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "14.500000",
+          "nb_frames": "681"
+        }
+      ],
+      "format": {
+        "duration": "14.500000"
+      }
+    }
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 4153,
+    "end": 4329,
+    "out": "cinema/s1-5.mp4",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "7.333333",
+          "nb_frames": "176"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "7.333000",
+          "nb_frames": "345"
+        }
+      ],
+      "format": {
+        "duration": "7.333333"
+      }
+    }
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 4372,
+    "end": 4549,
+    "out": "cinema/s1-6.mp4",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "7.375000",
+          "nb_frames": "177"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "7.375000",
+          "nb_frames": "347"
+        }
+      ],
+      "format": {
+        "duration": "7.375000"
+      }
+    }
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 4549,
+    "end": 4651,
+    "out": "cinema/s2-0.mp4",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "4.250000",
+          "nb_frames": "102"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "4.250000",
+          "nb_frames": "201"
+        }
+      ],
+      "format": {
+        "duration": "4.250000"
+      }
+    }
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 4910,
+    "end": 4975,
+    "out": "cinema/s2-1.mp4",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "2.708333",
+          "nb_frames": "65"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "2.708000",
+          "nb_frames": "128"
+        }
+      ],
+      "format": {
+        "duration": "2.708333"
+      }
+    }
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 5096,
+    "end": 5447,
+    "out": "cinema/s3-0.mp4",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "14.625000",
+          "nb_frames": "351"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "14.625000",
+          "nb_frames": "687"
+        }
+      ],
+      "format": {
+        "duration": "14.625000"
+      }
+    }
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 5702,
+    "end": 5899,
+    "out": "cinema/s3-1.mp4",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "8.208333",
+          "nb_frames": "197"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "8.208000",
+          "nb_frames": "386"
+        }
+      ],
+      "format": {
+        "duration": "8.208333"
+      }
+    }
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 6088,
+    "end": 6348,
+    "out": "cinema/s3-2.mp4",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "10.833333",
+          "nb_frames": "260"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "10.833000",
+          "nb_frames": "509"
+        }
+      ],
+      "format": {
+        "duration": "10.833333"
+      }
+    }
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 6636,
+    "end": 6785,
+    "out": "cinema/s3-3.mp4",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "6.208333",
+          "nb_frames": "149"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "6.208000",
+          "nb_frames": "293"
+        }
+      ],
+      "format": {
+        "duration": "6.208333"
+      }
+    }
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 6889,
+    "end": 6941,
+    "out": "cinema/s3-4.mp4",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "2.166667",
+          "nb_frames": "52"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "2.166000",
+          "nb_frames": "103"
+        }
+      ],
+      "format": {
+        "duration": "2.166667"
+      }
+    }
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 7480,
+    "end": 7811,
+    "out": "cinema/s3-5.mp4",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "13.791667",
+          "nb_frames": "331"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "13.791000",
+          "nb_frames": "648"
+        }
+      ],
+      "format": {
+        "duration": "13.791667"
+      }
+    }
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 7846,
+    "end": 7969,
+    "out": "cinema/s3-6.mp4",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "5.125000",
+          "nb_frames": "123"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "5.125000",
+          "nb_frames": "242"
+        }
+      ],
+      "format": {
+        "duration": "5.125000"
+      }
+    }
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 8534,
+    "end": 8808,
+    "out": "cinema/s4-0.mp4",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "11.416667",
+          "nb_frames": "274"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "11.416000",
+          "nb_frames": "537"
+        }
+      ],
+      "format": {
+        "duration": "11.416667"
+      }
+    }
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 9289,
+    "end": 9606,
+    "out": "cinema/s4-1.mp4",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "13.208333",
+          "nb_frames": "317"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "13.208000",
+          "nb_frames": "621"
+        }
+      ],
+      "format": {
+        "duration": "13.208333"
+      }
+    }
+  }
+]

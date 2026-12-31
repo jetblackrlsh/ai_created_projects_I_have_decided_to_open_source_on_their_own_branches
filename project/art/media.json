@@ -1,0 +1,215 @@
+[
+  {
+    "src": "cruise.wav",
+    "out": "assets/cruise.mp3"
+  },
+  {
+    "src": "funk.wav",
+    "out": "assets/funk.mp3"
+  },
+  {
+    "src": "heat.wav",
+    "out": "assets/heat.mp3"
+  },
+  {
+    "src": "smack.wav",
+    "out": "assets/smack.wav"
+  },
+  {
+    "src": "swipe.wav",
+    "out": "assets/swipe.wav"
+  },
+  {
+    "src": "ding.wav",
+    "out": "assets/ding.wav"
+  },
+  {
+    "src": "flame.wav",
+    "out": "assets/flame.wav"
+  },
+  {
+    "src": "roar.wav",
+    "out": "assets/roar.wav"
+  },
+  {
+    "src": "clank.wav",
+    "out": "assets/clank.wav"
+  },
+  {
+    "src": "motor.wav",
+    "out": "assets/motor.wav"
+  },
+  {
+    "src": "siren.wav",
+    "out": "assets/siren.wav"
+  },
+  {
+    "src": "../../audio/1M.npy",
+    "out": "assets/fun.wav",
+    "rate": 24000
+  },
+  {
+    "src": "../../audio/2B.npy",
+    "out": "assets/scenery.wav",
+    "rate": 24000
+  },
+  {
+    "src": "../../audio/66B.npy",
+    "out": "assets/doing.wav",
+    "rate": 24000
+  },
+  {
+    "src": "../../audio/72B.npy",
+    "out": "assets/back.wav",
+    "rate": 24000
+  },
+  {
+    "src": "../../audio/74B.npy",
+    "out": "assets/again.wav",
+    "rate": 24000
+  },
+  {
+    "src": "../../audio/77M.npy",
+    "out": "assets/coffee.wav",
+    "rate": 24000
+  },
+  {
+    "src": "../../audio/81B.npy",
+    "out": "assets/hold.wav",
+    "rate": 24000
+  },
+  {
+    "src": "../../audio/90M.npy",
+    "out": "assets/move.wav",
+    "rate": 24000
+  },
+  {
+    "src": "../../audio/122B.npy",
+    "out": "assets/push.wav",
+    "rate": 24000
+  },
+  {
+    "src": "../../audio/124B.npy",
+    "out": "assets/getback.wav",
+    "rate": 24000
+  },
+  {
+    "src": "../../audio/127B.npy",
+    "out": "assets/go.wav",
+    "rate": 24000
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 0,
+    "end": 248,
+    "out": "cinema/s0-0.mp4"
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 248,
+    "end": 365,
+    "out": "cinema/s1-0.mp4"
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 1201,
+    "end": 1249,
+    "out": "cinema/s1-1.mp4"
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 1408,
+    "end": 1588,
+    "out": "cinema/s1-2.mp4"
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 2187,
+    "end": 2380,
+    "out": "cinema/s1-3.mp4"
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 3150,
+    "end": 3498,
+    "out": "cinema/s1-4.mp4"
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 4153,
+    "end": 4329,
+    "out": "cinema/s1-5.mp4"
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 4372,
+    "end": 4549,
+    "out": "cinema/s1-6.mp4"
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 4549,
+    "end": 4651,
+    "out": "cinema/s2-0.mp4"
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 4910,
+    "end": 4975,
+    "out": "cinema/s2-1.mp4"
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 5096,
+    "end": 5447,
+    "out": "cinema/s3-0.mp4"
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 5702,
+    "end": 5899,
+    "out": "cinema/s3-1.mp4"
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 6088,
+    "end": 6348,
+    "out": "cinema/s3-2.mp4"
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 6636,
+    "end": 6785,
+    "out": "cinema/s3-3.mp4"
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 6889,
+    "end": 6941,
+    "out": "cinema/s3-4.mp4"
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 7480,
+    "end": 7811,
+    "out": "cinema/s3-5.mp4"
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 7846,
+    "end": 7969,
+    "out": "cinema/s3-6.mp4"
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 8534,
+    "end": 8808,
+    "out": "cinema/s4-0.mp4"
+  },
+  {
+    "src": "../../Old Stomping Grounds.mp4",
+    "start": 9289,
+    "end": 9606,
+    "out": "cinema/s4-1.mp4"
+  }
+]

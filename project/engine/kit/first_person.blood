@@ -1,0 +1,252 @@
+/// A camera that looks out of somebody's eyes, and the hands before it.
+///
+///     // in the struct `hero: kit.Walker, eyes: kit.FirstPerson`, and in `start`: eyes: kit.first_person(hero, level)
+///     // every step, the hero first (`.mouse(.Look)` in `about`):
+///     let want = kit.wish(i.axis(LEFT, RIGHT), i.axis(BACK, AHEAD), g.eyes.yaw)
+///     g.hero.step(want, i.pressed(JUMP), i.holds(JUMP), g.level)
+///     g.eyes.step(g.hero, i.now.look_x, i.now.look_y, g.level)
+///     if g.eyes.stepped { s.play(.Step, kit.How { loud: 0.4 }) }         // a foot came down
+///     if g.eyes.landed > 0.0 { s.play(.Land, kit.How {}) }              // so fast, metres a second
+///     if i.pressed(SHOOT) { g.eyes.ray().first(g.level, 50.0) .. }       // what it aims at
+///     // in `draw`:
+///     p.camera = g.eyes.seen(p.between, p.calm)
+///     p.add(g.eyes.hand(p.camera, p.between, p.calm, kit.Thing { shape: .Model(0), at: kit.vec3(0.25, -0.2, -0.45), casts: false }))
+///
+/// The head goes up and down with the feet, dips after a fall, leans into a turn and glides up steps. All of that is only
+/// in the picture: `ray` knows nothing of it, so the game goes the same way without. `p.calm` leaves it out for
+/// a player who wants less motion, all but the glide up steps, and `much: 0.0` does so for everybody.
+///
+/// The walker is a ball 0.8 m high that feels nothing above it. So the eyes duck by themselves under what hangs lower than
+/// they are; give it a solid down to the ground where nobody is to go through.
+namespace kit
+
+@derive(Copy, Eq, Show)
+pub struct FirstPerson {
+    /// Radians. The mouse changes both; set them to turn the view yourself.
+    pub yaw: f32 = 0.0
+    /// Below 0 it looks down.
+    pub tilt: f32 = 0.0
+    pub lowest: f32 = -1.18
+    pub highest: f32 = 1.18
+    /// How far above the feet, metres. Set it lower to duck, and it glides there.
+    pub high: f32 = 1.62
+    /// Degrees.
+    pub lens: f32 = 70.0
+    /// How slowly the view comes after the mouse, in steps. 1 is at once, 3 is smooth.
+    pub soft: f32 = 1.0
+    /// How much the picture moves with the walking: 1 all of it, 0 none.
+    pub much: f32 = 0.72
+    /// The same for the up and down of the steps alone.
+    pub bob: f32 = 1.0
+    /// The speed at which all of that is full, metres a second.
+    pub fast: f32 = 7.9
+    /// Metres between footfalls. Set to 0.92 for a sprint.
+    pub stride: f32 = 0.76
+    /// A foot came down in this step.
+    pub stepped: bool = false
+    /// It landed in this step, at so many metres a second. 0: it didn't.
+    pub landed: f32 = 0.0
+    /// What the mouse has turned and the view hasn't yet.
+    priv rest_x: f32 = 0.0
+    priv rest_y: f32 = 0.0
+    priv feet: Vec3 = Vec3 {}
+    priv stood: bool = true
+    priv stood_on: Option<u64> = .None
+    /// Where the ground was before it carried the walker.
+    priv ground: Solid = Solid { form: Form.Ball { radius: 0.0 }, middle: Vec3 {} }
+    priv fell: f32 = 0.0
+    /// How high the eyes are now, on the way to `high`.
+    priv tall: f32 = 1.62
+    /// How far the view is behind the feet on a step up or down.
+    priv lag: f32 = 0.0
+    /// How much lower it is for something above.
+    priv short: f32 = 0.0
+    /// The same for the view that doesn't move with the walking.
+    priv calm_short: f32 = 0.0
+    /// Where in two steps the feet are, and where in a breath: 0 to a whole turn.
+    priv phase: f32 = 0.0
+    priv air: f32 = 0.0
+    /// How much it walks now, 0 to 1.
+    priv walks: f32 = 0.0
+    priv dip: f32 = 0.0
+    priv lean: f32 = 0.0
+    priv wider: f32 = 0.0
+    /// Where it really looks from.
+    priv from: Vec3 = Vec3 {}
+    priv hold: Hold = Hold {}
+    priv hold_before: Hold = Hold {}
+    priv before: Camera = Camera { at: Vec3 {} }
+    priv now: Camera = Camera { at: Vec3 {} }
+    priv calm_before: Camera = Camera { at: Vec3 {} }
+    priv calm_now: Camera = Camera { at: Vec3 {} }
+}
+
+/// How the hands are off their place: metres right and up, radians up, to the left and tipped over to the left.
+@derive(Copy, Eq, Show)
+priv struct Hold { right: f32 = 0.0, up: f32 = 0.0, dip: f32 = 0.0, tilt: f32 = 0.0, yaw: f32 = 0.0, roll: f32 = 0.0 }
+
+/// The eyes of a walker, looking ahead (-z). For other values set them (`e.yaw = 1.0`), then `jump_to`.
+pub fn first_person(hero: Walker, solids: [Solid]) -> FirstPerson {
+    let e = FirstPerson {}
+    e.jump_to(hero, solids)
+    e
+}
+/// There at once, without a flight: at the start, or after somebody was put elsewhere.
+pub fn FirstPerson.jump_to(mut e: FirstPerson, hero: Walker, solids: [Solid]) {
+    e.rest_x = 0.0
+    e.rest_y = 0.0
+    e.feet = hero.at
+    e.stood = true
+    e.stood_on = hero.stands_on
+    e.ground = hero.ground
+    e.fell = 0.0
+    e.tall = e.high
+    e.lag = 0.0
+    e.short = 0.0
+    e.calm_short = 0.0
+    e.phase = 0.0
+    e.air = 0.0
+    e.walks = 0.0
+    e.dip = 0.0
+    e.lean = 0.0
+    e.wider = 0.0
+    e.stepped = false
+    e.landed = 0.0
+    e.hold = Hold {}
+    e.hold_before = e.hold
+    e.place(hero, solids)
+    e.before = e.now
+    e.calm_before = e.calm_now
+}
+
+/// Up to this high a change of the ground is a step, and the view glides over it, metres.
+priv const RISE: f32 = 0.25
+/// Slower than this, metres a second, nobody lands: that is only setting down.
+priv const SOFTLY: f32 = 1.0
+/// The fraction of a gap closed in one step by exponential damping.
+priv fn closes_in(rate: f32) -> f32 { 1.0 - (-rate * STEP).exp() }
+
+/// One step, after the walker's. `look_x`, `look_y`: radians the mouse turned in it, right and up.
+pub fn FirstPerson.step(mut e: FirstPerson, hero: Walker, look_x: f32, look_y: f32, solids: [Solid]) {
+    let looked = (e.yaw, e.tilt)
+    let comes = 1.0 / (if e.soft < 1.0 { 1.0 } else { e.soft })
+    e.rest_x += look_x
+    // what goes beyond the end is lost at once, or the way back would begin late
+    e.rest_y = (e.tilt + e.rest_y + look_y).clamp(e.lowest, e.highest) - e.tilt
+    e.yaw = turn_between(0.0, e.yaw - e.rest_x * comes)
+    e.tilt = (e.tilt + e.rest_y * comes).clamp(e.lowest, e.highest)
+    e.rest_x -= e.rest_x * comes
+    e.rest_y -= e.rest_y * comes
+
+    let (on, velocity) = (hero.on_ground(), hero.steer.velocity)
+    let speed = velocity.level().length()
+    let fast = e.fast.max(0.001)
+    let full = (speed / fast).clamp(0.0, 1.0)
+    e.landed = if on && !e.stood && e.fell > SOFTLY { e.fell } else { 0.0 }
+
+    // the feet: half a turn is one foot
+    let riding = e.stood_on.is_some() && e.stood_on == hero.stands_on
+    let carried_to = if riding { carried(e.feet, e.ground, hero.ground) } else { e.feet }
+    let travel = hero.at.minus(carried_to).level().length()
+    let go = if on && e.stood && e.stride > 0.0 { travel / e.stride * std.f32.PI } else { 0.0 }
+    let phase = e.phase + go
+    e.stepped = phase >= std.f32.TAU || (e.phase < std.f32.PI && phase >= std.f32.PI)
+    e.phase = std.f32.rem_euclid(phase, std.f32.TAU)
+    e.air = std.f32.rem_euclid(e.air + 1.65 * STEP, std.f32.TAU)
+    e.walks += ((if on { full } else { 0.0 }) - e.walks) * closes_in(10.0)
+
+    // A ramp rises with the walk. Only a steeper change, or the edge of a level step, needs smoothing.
+    let rise = hero.at.y - carried_to.y
+    let flat = !hero.standing_static && upright(hero.ground) && (hero.ground.form is .Block { .. } || hero.ground.form is .Cylinder { .. })
+    if on && e.stood && (flat || rise.abs() > travel * 1.03 + ROUNDING) { e.lag = (e.lag - rise).clamp(-RISE, RISE) }
+    e.lag -= e.lag * closes_in(14.0)
+
+    e.dip = (e.dip - e.dip * closes_in(13.0)).min(-(e.landed * 0.009).min(0.085))
+    let sideways = velocity.dot(RIGHT.turned(e.yaw)) / fast
+    e.lean += (-sideways.clamp(-1.0, 1.0) * 0.032 - e.lean) * closes_in(8.2)
+    let widen = if hero.steer.speed >= fast { 3.2f32 } else { 0.8f32 }
+    e.wider += (e.walks * widen - e.wider) * closes_in(7.5)
+    e.tall += (e.high - e.tall) * closes_in(16.0)
+
+    // the hands come after the view, and swing with the feet
+    let h = e.hold
+    let (turned, raised) = (turn_between(looked.0, e.yaw) / STEP, (e.tilt - looked.1) / STEP)
+    let (swing, rest) = (e.walks, 1.0 - e.walks)
+    e.hold_before = h
+    e.hold = Hold {
+        right: h.right + (e.phase.sin() * 0.0162 * swing + e.air.sin() * 0.00105 * rest - h.right) * closes_in(10.0)
+        up: h.up + ((e.phase * 2.0).cos() * 0.0108 * swing + (e.air * 2.0).cos() * 0.0007 * rest - h.up) * closes_in(10.0)
+        dip: (h.dip - h.dip * closes_in(12.0)).max((e.landed * 0.006).min(0.055))
+        tilt: h.tilt + ((-raised * 0.015).clamp(-0.055, 0.055) - h.tilt) * closes_in(14.0)
+        yaw: h.yaw + ((-turned * 0.018).clamp(-0.07, 0.07) - h.yaw) * closes_in(14.0)
+        roll: h.roll + (e.phase.sin() * 0.027 * swing + e.air.sin() * 0.0021 * rest - h.roll) * closes_in(10.0)
+    }
+
+    e.stood = on
+    e.stood_on = hero.stands_on
+    e.ground = hero.ground
+    e.fell = if on { 0.0 } else { (-velocity.y).max(0.0) }
+    e.feet = hero.at
+    e.before = e.now
+    e.calm_before = e.calm_now
+    e.place(hero, solids)
+}
+
+/// Finds the place of the eyes, and the picture from there, with what moves it and without.
+priv fn FirstPerson.place(mut e: FirstPerson, hero: Walker, solids: [Solid]) {
+    let feet = hero.at
+    // the body has room here, so the way up begins free
+    let low = feet.plus(UP.times(long(hero.radius).min(long(e.tall))))
+    e.from = moved(low, feet.plus(UP.times(e.tall)), solids)
+    let (now, short) = e.view(feet, low, e.much.clamp(0.0, 1.0), e.short, solids)
+    let (calm_now, calm_short) = e.view(feet, low, 0.0, e.calm_short, solids)
+    e.now = now
+    e.short = short
+    e.calm_now = calm_now
+    e.calm_short = calm_short
+}
+/// The picture with so `much` of what moves it, and how much lower it is for something above. It was `last` lower before.
+priv fn FirstPerson.view(e: FirstPerson, feet: Vec3, low: Vec3, much: f32, last: f32, solids: [Solid]) -> (Camera, f32) {
+    let steps = e.walks * much * e.bob.clamp(0.0, 1.0)
+    let up = (e.phase.sin().abs() * 0.032 - 0.006) * steps + e.air.sin() * 0.0035 * (1.0 - e.walks) * much + e.dip * much + e.lag
+    let side = RIGHT.turned(e.yaw).times(e.phase.sin() * 0.016 * steps)
+    let to = feet.plus(UP.times(e.tall + up)).plus(side)
+    let way = ray_to(low, to)
+    let far = low.far_from(to)
+    let now = if way.first_ball(EYE, solids, far) is .Some(h) { far - h.far } else { 0.0 }
+    // down at once, up again softly
+    let short = if now > last { now } else { last + (now - last) * closes_in(10.0) }
+    let at = if far > 0.0 { way.point(long(far - short)) } else { to }
+    let c = looking(at, way_of(e.yaw, e.tilt), degrees(e.lens + e.wider * much))
+    (Camera { up: turn_about(c.ahead, -e.lean * much).apply(c.up), ..c }, short)
+}
+
+/// For the picture. `calm` is `p.calm`: for a player who wants less motion it doesn't move with the walking.
+pub fn FirstPerson.seen(e: FirstPerson, between: f32, calm: bool) -> Camera {
+    let k = between.clamp(0.0, 1.0)
+    if calm { e.calm_before.mix(e.calm_now, k) } else { e.before.mix(e.now, k) }
+}
+/// Where it looks from and where to, for the rules of the game: shots, and what one can touch. Nothing that only moves the
+/// picture is in it.
+pub fn FirstPerson.ray(e: FirstPerson) -> Ray { ray(e.from, way_of(e.yaw, e.tilt)) }
+
+/// Something in the hands of whom the camera is: `at` in metres from the eyes, right, up and, below 0, ahead. It swings with
+/// the steps and comes a little after the view. `c` is the picture's camera, also a shaken one. With `calm`
+/// (`p.calm`) it stays in its place before the eyes.
+pub fn FirstPerson.hand(e: FirstPerson, c: Camera, between: f32, calm: bool, thing: Thing) -> Thing {
+    let (a, b, k, much) = (e.hold_before, e.hold, between.clamp(0.0, 1.0), if calm { 0.0f32 } else { e.much.clamp(0.0, 1.0) })
+    let (right, up) = ((a.right + (b.right - a.right) * k) * much, (a.up + (b.up - a.up) * k - a.dip - (b.dip - a.dip) * k) * much)
+    let sway = turn_about(vec3(0.0, 0.0, 1.0), (a.roll + (b.roll - a.roll) * k) * much)
+        .then(turn_about(RIGHT, (a.tilt + (b.tilt - a.tilt) * k) * much))
+        .then(turn_about(UP, (a.yaw + (b.yaw - a.yaw) * k) * much))
+    let at = c.at.plus(c.right().times(thing.at.x + right)).plus(c.up.times(thing.at.y + up)).minus(c.ahead.times(thing.at.z))
+    Thing { at, turn: thing.turn.then(sway).then(c.turned_as()), ..thing }
+}
+
+/// How something is turned that looks as the camera does: for what is fixed to the picture.
+pub fn Camera.turned_as(c: Camera) -> Turn {
+    let turn = turn_about(RIGHT, std.f32.atan2(c.ahead.y, c.ahead.level().length())).then(turn_about(UP, yaw_of(c.ahead)))
+    // and tipped over, if the camera is
+    let up = turn.apply(UP)
+    turn.then(turn_about(c.ahead, std.f32.atan2(up.cross(c.up).dot(c.ahead), up.dot(c.up)))).tidy()
+}

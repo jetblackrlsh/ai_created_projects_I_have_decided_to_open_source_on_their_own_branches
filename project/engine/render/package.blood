@@ -1,0 +1,6 @@
+/// The drawing layer: a command stream that a small host plays back on wgpu-native or in the browser, vectors and
+/// the camera. No shaders, no windows, no files, no C.
+Package {
+    name: "render"
+    caps: []
+}

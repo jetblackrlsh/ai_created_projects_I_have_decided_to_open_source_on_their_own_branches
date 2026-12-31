@@ -1,0 +1,26 @@
+namespace game
+test "retry keeps previous stages and clears the damage" {
+    let g=Play {stage:2,state:.Lost,bank:870,points:1400,hp:0}
+    reset(mut g)
+    assert g.hp==4
+    assert g.stage==2
+    assert g.points==870
+}
+test "parry facing away cannot stop a blow" {
+    let g=Play {stage:2,phase:98}
+    let s=kit.Sound.new(registered())
+    attack(mut g,kit.Input {now:kit.Moves {held:kit.holding([0,4])}},mut s)
+    assert g.hp==3
+}
+test "ducking outside cover still burns" {
+    let g=Play {stage:3,phase:146}
+    let s=kit.Sound.new(registered())
+    boss(mut g,kit.Input {now:kit.Moves {held:kit.holding([5])}},mut s)
+    assert g.hp==3
+}
+test "boost adds 75" {
+    let g=Play {meters:40.25,x:-4.5,lane:-4.5}
+    let s=kit.Sound.new(registered())
+    road_step(mut g,kit.Input {now:kit.Moves {held:kit.holding([4])}},mut s)
+    assert g.points==200
+}

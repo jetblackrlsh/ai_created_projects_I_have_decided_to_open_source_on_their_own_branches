@@ -1,0 +1,277 @@
+/// The .glb container and glTF's typed arrays. Every number from the file is checked before it is
+/// used, so a broken file gives a `LoadError`, never a trap.
+namespace model
+
+/// The two JSON lists that describe the binary chunk, and the chunk.
+/// `loose`: `LoadOptions.from_anywhere`.
+priv struct Source { accessors: std.json.DocNode, views: std.json.DocNode, bin: [u8], loose: bool, laid: Vec<Laid> }
+
+/// How a material's pictures are moved, turned and scaled on the mesh (KHR_texture_transform): u is a u + b v + c, v is d u + e v + f.
+@derive(Copy, Eq)
+priv struct Laid { a: f32 = 1.0, b: f32 = 0.0, c: f32 = 0.0, d: f32 = 0.0, e: f32 = 1.0, f: f32 = 0.0 }
+
+/// Where the two chunks are.
+priv struct Chunks { json_at: u64, json_end: u64, bin_at: u64, bin_end: u64 }
+
+/// No size or offset in a real file comes near this, and sums and products of a few numbers below
+/// it cannot overflow 64 bits.
+priv const SANE: u64 = 1099511627776
+
+priv fn le16(b: [u8], at: u64) -> u32 { b[at].to_u32() | (b[at + 1].to_u32() << 8) }
+priv fn le32(b: [u8], at: u64) -> u32 {
+    b[at].to_u32() | (b[at + 1].to_u32() << 8) | (b[at + 2].to_u32() << 16) | (b[at + 3].to_u32() << 24)
+}
+
+priv fn find_chunks(b: [u8]) -> Chunks fails { LoadError } {
+    let have = b.len()
+    if have >= 4 && le32(b, 0) != 0x46546c67 { fail .NotGlb { what: "it does not start with glTF" } }
+    if have < 20 { fail .CutOff { need: 20, have } }
+    if le32(b, 4) != 2 { fail .NotGlb { what: "version ${le32(b, 4)}, only 2 is known" } }
+    let total = le32(b, 8).to_u64()
+    if total > have { fail .CutOff { need: total, have } }
+    if total < have { fail .Invalid { what: "${have - total} bytes after the end" } }
+    if le32(b, 16) != 0x4e4f534a { fail .Invalid { what: "the first chunk is not JSON" } }
+    let json_end = 20 + le32(b, 12).to_u64()
+    if json_end > have { fail .CutOff { need: json_end, have } }
+    if json_end == have { return Chunks { json_at: 20, json_end, bin_at: have, bin_end: have } }
+    if json_end + 8 > have { fail .CutOff { need: json_end + 8, have } }
+    let bin_end = json_end + 8 + le32(b, json_end).to_u64()
+    if le32(b, json_end + 4) != 0x004e4942 { fail .Unsupported { what: "a second chunk that is not binary data" } }
+    if bin_end > have { fail .CutOff { need: bin_end, have } }
+    if bin_end != have { fail .Unsupported { what: "more than two chunks" } }
+    Chunks { json_at: 20, json_end, bin_at: json_end + 8, bin_end }
+}
+
+// --- JSON fields ---
+
+priv fn invalid(what: str) -> LoadError { LoadError.Invalid { what: what.clone() } }
+
+/// A whole number below SANE.
+priv fn as_count(n: std.json.DocNode, what: str) -> u64 fails { LoadError } {
+    let .Some(v) = n.as_u64() else { fail invalid("$what is not a whole number") }
+    if v >= SANE { fail invalid("$what is far too large") }
+    v
+}
+
+priv fn count_or(n: std.json.DocNode, key: str, otherwise: u64) -> u64 fails { LoadError } {
+    let .Some(v) = n.get(key) else { return otherwise }
+    as_count(v, key)?
+}
+
+priv fn need_count(n: std.json.DocNode, key: str) -> u64 fails { LoadError } {
+    let .Some(v) = n.get(key) else { fail invalid("$key is missing") }
+    as_count(v, key)?
+}
+
+/// An index into one of the top-level lists.
+priv fn as_index(n: std.json.DocNode, key: str, len: u64) -> u64 fails { LoadError } {
+    let v = as_count(n, key)?
+    if v >= len { fail invalid("$key ${v} does not exist, there are ${len}") }
+    v
+}
+
+priv fn index_at(n: std.json.DocNode, key: str, len: u64) -> Option<u64> fails { LoadError } {
+    let .Some(v) = n.get(key) else { return .None }
+    .Some(as_index(v, key, len)?)
+}
+
+priv fn need_index(n: std.json.DocNode, key: str, len: u64) -> u64 fails { LoadError } {
+    let .Some(v) = index_at(n, key, len)? else { fail invalid("$key is missing") }
+    v
+}
+
+/// A finite number that a float can hold.
+priv fn as_float(n: std.json.DocNode, what: str) -> f32 fails { LoadError } {
+    let .Some(v) = n.as_f64() else { fail invalid("$what is not a number") }
+    let f = v.to_f32()
+    if !f.is_finite() { fail invalid("$what is too large") }
+    f
+}
+
+priv fn float_or(n: std.json.DocNode, key: str, otherwise: f32) -> f32 fails { LoadError } {
+    let .Some(v) = n.get(key) else { return otherwise }
+    as_float(v, key)?
+}
+
+/// Fills `out` from a list of exactly that many numbers; leaves it alone when the key is missing.
+priv fn floats_into(n: std.json.DocNode, key: str, mut out: [f32]) fails { LoadError } {
+    let .Some(list) = n.get(key) else { return }
+    if !list.is_array() || list.len() != out.len() { fail invalid("$key is not ${out.len()} numbers") }
+    let it = list.elems()
+    for i in 0..out.len() {
+        let .Some(v) = it.next(list) else { break }
+        out[i] = as_float(v, key)?
+    }
+}
+
+priv fn text_or_empty(n: std.json.DocNode, key: str) -> str fails { LoadError } {
+    let .Some(v) = n.get(key) else { return "" }
+    let .Some(s) = v.as_str() else { fail invalid("$key is not text") }
+    s
+}
+
+priv fn flag_or(n: std.json.DocNode, key: str, otherwise: bool) -> bool fails { LoadError } {
+    let .Some(v) = n.get(key) else { return otherwise }
+    let .Some(b) = v.as_bool() else { fail invalid("$key is not true or false") }
+    b
+}
+
+/// The `extras` object as JSON text.
+priv fn extras_of(n: std.json.DocNode) -> str {
+    let .Some(v) = n.get("extras") else { return "" }
+    v.encode()
+}
+
+/// Item `i` of a list of objects. The caller keeps the list: a node can't outlive the one it came from.
+priv fn item(list: std.json.DocNode, i: u64, what: str) -> std.json.DocNode from { list } fails { LoadError } {
+    let .Some(v) = list.at(i) else { fail invalid("$what ${i} does not exist") }
+    if !v.is_object() { fail invalid("$what ${i} is not an object") }
+    v
+}
+
+// --- typed arrays ---
+
+@derive(Copy, Eq)
+priv enum Scalar { I8, U8, I16, U16, U32, F32 }
+
+/// A checked accessor: element `i` is at `at + i * stride`, and all of them are inside the chunk.
+@derive(Copy)
+priv struct Accessor { at: u64, stride: u64, count: u64, width: u64, scalar: Scalar, normalized: bool }
+
+priv fn Scalar.size(s: Scalar) -> u64 { match s { .I8 | .U8 => 1, .I16 | .U16 => 2, .U32 | .F32 => 4 } }
+
+/// A buffer view: start, end and stride (0 when packed).
+priv fn view_span(src: Source, index: u64) -> (u64, u64, u64) fails { LoadError } {
+    let v = item(src.views, index, "buffer view")?
+    if need_count(v, "buffer")? != 0 { fail .Unsupported { what: "more than one buffer" } }
+    let at = count_or(v, "byteOffset", 0)?
+    let end = at + need_count(v, "byteLength")?
+    if end > src.bin.len() { fail .CutOff { need: end, have: src.bin.len() } }
+    (at, end, count_or(v, "byteStride", 0)?)
+}
+
+priv fn scalar_of(j: std.json.DocNode) -> Scalar fails { LoadError } {
+    match need_count(j, "componentType")? {
+        5120 => .I8, 5121 => .U8, 5122 => .I16, 5123 => .U16, 5125 => .U32, 5126 => .F32,
+        other => fail invalid("component type ${other}"),
+    }
+}
+
+priv fn accessor(src: Source, index: u64) -> Accessor fails { LoadError } {
+    let a = item(src.accessors, index, "accessor")?
+    if a.get("sparse").is_some() { fail .Unsupported { what: "sparse accessors for anything but floats" } }
+    dense(src, a)?
+}
+
+/// The accessor's own data, without looking for a sparse part.
+priv fn dense(src: Source, a: std.json.DocNode) -> Accessor fails { LoadError } {
+    let scalar = scalar_of(a)?
+    let shape = text_or_empty(a, "type")?
+    let width: u64 = if shape == "SCALAR" { 1 } else if shape == "VEC2" { 2 } else if shape == "VEC3" { 3 }
+        else if shape == "VEC4" { 4 } else if shape == "MAT4" { 16 } else { fail .Unsupported { what: "accessor type $shape" } }
+    let .Some(view_index) = a.get("bufferView") else { fail .Unsupported { what: "accessors without data" } }
+    let (start, end, view_stride) = view_span(src, as_count(view_index, "bufferView")?)?
+    let count = need_count(a, "count")?
+    if count == 0 { fail invalid("an accessor with nothing in it") }
+    let size = width * scalar.size()
+    let stride = if view_stride == 0 { size } else { view_stride }
+    if stride < size || stride > 252 { fail invalid("a stride of ${stride} bytes for items of ${size}") }
+    let at = start + count_or(a, "byteOffset", 0)?
+    // count is checked first, so that the product below stays small
+    if count > src.bin.len() || at + stride * (count - 1) + size > end { fail .CutOff { need: at + stride * std.num.min(count - 1, SANE / 1024) + size, have: end } }
+    Accessor { at, stride, count, width, scalar, normalized: flag_or(a, "normalized", false)? }
+}
+
+priv fn want(a: Accessor, width: u64, count: u64, what: str) fails { LoadError } {
+    if a.width != width { fail invalid("$what has ${a.width} numbers an item, not ${width}") }
+    if count != 0 && a.count != count { fail invalid("$what has ${a.count} items, not ${count}") }
+}
+
+/// Appends every number as a float. Whole-number types must be normalized (0..1 or -1..1), or are taken as they are in a file from anywhere
+/// (KHR_mesh_quantization: the node's own scale makes metres of them).
+priv fn push_floats(bin: [u8], a: Accessor, loose: bool, what: str, mut out: Vec<f32>) fails { LoadError } {
+    if a.scalar == .U32 || (a.scalar != .F32 && !a.normalized && !loose) { fail .Unsupported { what: "$what stored as plain whole numbers" } }
+    for i in 0..a.count {
+        let at = a.at + i * a.stride
+        for k in 0..a.width {
+            let v: f32 = match a.scalar {
+                .F32 => std.f32.from_bits(le32(bin, at + k * 4)),
+                .U8 if !a.normalized => bin[at + k].to_f32(),
+                .U16 if !a.normalized => le16(bin, at + k * 2).to_f32(),
+                .I8 if !a.normalized => bin[at + k].to_i8().to_f32(),
+                .I16 if !a.normalized => le16(bin, at + k * 2).to_i16().to_f32(),
+                .U8 => bin[at + k].to_f32() / 255.0,
+                .U16 => le16(bin, at + k * 2).to_f32() / 65535.0,
+                .I8 => std.num.max(bin[at + k].to_i8().to_f32() / 127.0, -1.0),
+                .I16 => std.num.max(le16(bin, at + k * 2).to_i16().to_f32() / 32767.0, -1.0),
+                .U32 => 0.0,
+            }
+            if !v.is_finite() { fail invalid("$what has a number that is not finite") }
+            out.push(v)
+        }
+    }
+}
+
+/// `count` 0 takes as many as there are.
+priv fn read_floats(src: Source, index: u64, width: u64, count: u64, what: str) -> Vec<f32> fails { LoadError } {
+    let j = item(src.accessors, index, "accessor")?
+    if j.get("sparse") is .Some(s) { return read_sparse(src, j, s, width, count, what)? }
+    let a = dense(src, j)?
+    want(a, width, count, what)?
+    let out: Vec<f32> = Vec.with_capacity(a.count * a.width)
+    push_floats(src.bin, a, src.loose, what, mut out)?
+    out
+}
+
+/// Zeroes, or the accessor's own data, with some items replaced. Blender writes morph targets this
+/// way, because most of a mesh doesn't move. `count` must be known: a sparse accessor can claim
+/// any size without having the bytes.
+priv fn read_sparse(src: Source, j: std.json.DocNode, sparse: std.json.DocNode, width: u64, count: u64, what: str) -> Vec<f32> fails { LoadError } {
+    let shape = text_or_empty(j, "type")?
+    if count == 0 || scalar_of(j)? != .F32 { fail .Unsupported { what: "a sparse accessor for $what" } }
+    if need_count(j, "count")? != count || shape != "VEC${width}" { fail invalid("$what does not fit its mesh") }
+    let out: Vec<f32> = []
+    if j.get("bufferView").is_some() {
+        let a = dense(src, j)?
+        want(a, width, count, what)?
+        push_floats(src.bin, a, src.loose, what, mut out)?
+    } else { out = Vec.filled(count * width, 0.0f32) }
+
+    let some = need_count(sparse, "count")?
+    let (.Some(places), .Some(values)) = (sparse.get("indices"), sparse.get("values")) else { fail invalid("a sparse accessor without indices or values") }
+    if some == 0 || some > count { fail invalid("a sparse accessor with ${some} items of ${count}") }
+    let index_type = scalar_of(places)?
+    if index_type != .U8 && index_type != .U16 && index_type != .U32 { fail invalid("sparse indices that are not whole numbers") }
+    let ix = tight(src, places, some, 1, index_type)?
+    let v = tight(src, values, some, width, .F32)?
+    let fresh: Vec<f32> = Vec.with_capacity(some * width)
+    push_floats(src.bin, v, src.loose, what, mut fresh)?
+    let before = 0u64
+    for i in 0..some {
+        let at = whole(src.bin, ix, i, 0).to_u64()
+        if at >= count || (i > 0 && at <= before) { fail invalid("sparse indices out of order") }
+        before = at
+        for k in 0..width { out[at * width + k] = fresh[i * width + k] }
+    }
+    out
+}
+
+/// Packed data inside a sparse accessor.
+priv fn tight(src: Source, j: std.json.DocNode, count: u64, width: u64, scalar: Scalar) -> Accessor fails { LoadError } {
+    let (start, end, _stride) = view_span(src, need_count(j, "bufferView")?)?
+    let at = start + count_or(j, "byteOffset", 0)?
+    let stride = width * scalar.size()
+    if count > src.bin.len() || at + stride * count > end { fail .CutOff { need: at + stride * std.num.min(count, SANE / 1024), have: end } }
+    Accessor { at, stride, count, width, scalar, normalized: false }
+}
+
+/// Component `k` of item `i` of an unsigned accessor.
+@inline
+priv fn whole(bin: [u8], a: Accessor, i: u64, k: u64) -> u32 {
+    let at = a.at + i * a.stride
+    match a.scalar {
+        .U8 => bin[at + k].to_u32(),
+        .U16 => le16(bin, at + k * 2),
+        _ => le32(bin, at + k * 4),
+    }
+}

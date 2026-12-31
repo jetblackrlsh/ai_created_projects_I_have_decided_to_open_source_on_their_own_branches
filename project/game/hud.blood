@@ -1,0 +1,67 @@
+namespace game
+fn hud(g:Play,mut w:kit.Words) {
+    let dark=kit.rgb(0x101229)
+    let ice=kit.rgb(0x56FFDA)
+    let gold=kit.rgb(0xFFC352)
+    let white=kit.rgb(0xFFF5DE)
+    let red=kit.rgb(0xFF665C)
+    let n=g.stage+1
+    let name=if n==1 {"ROUNDABOUT RUSH"} else if n==2 {"COFFEE BREAK"} else if n==3 {"HOLD YOUR GROUND"} else {"DRAGON FIRE"}
+    if g.state==.Menu {
+        w.box(.Top,0.0,4.0,92.0,27.0,1.2,dark.faded(0.94))
+        w.text(.Top,0.0,6.0,3.1,ice,"M A R C U S    +    B E N      /      A R C A D E")
+        w.text(.Top,0.0,10.2,8.2,white,"OLD STOMPING")
+        w.text(.Top,0.0,18.2,10.1,gold,"GROUNDS")
+        w.box(.Top,0.0,82.0,61.0,8.4,1.0,ice)
+        w.text(.Top,0.0,83.3,4.2,dark,"ENTER    /    PLAY STORY")
+        w.box(.Top,0.0,91.0,61.0,5.6,0.6,dark)
+        w.text(.Top,0.0,92.0,2.6,white,"4 STAGES    +    1 VERY BAD AFTERNOON")
+        return
+    }
+    if g.ready || g.state!=.Playing {
+        let win=g.state==.Won
+        let lost=g.state==.Lost
+        w.box(.Top,0.0,24.0,99.0,52.0,1.3,dark.faded(0.95))
+        w.text(.Top,0.0,28.0,3.4,ice,"STAGE  0${n}  /  04       +       ${g.points} PTS")
+        w.text(.Top,0.0,34.0,6.4,gold,if win {"WE DON'T KNOW."} else if lost {"TRY AGAIN!"} else {name})
+        w.text(.Top,0.0,46.0,3.5,white,if win {"All four stages cleared!"} else if lost {"${name}   /   ${g.score} of ${needed(g.stage)}"} else if n==1 {"A / D   Steer through the mint gates"} else if n==2 {"Hold S to duck until the punch lands"} else if n==3 {"A / D   Face the attacker, then parry"} else {"A / D   Reach the lit spot and hold S"})
+        w.text(.Top,0.0,52.0,3.2,white,if win {"Marcus and Ben live to grab another coffee."} else if lost {"Restart this stage with your banked points."} else if n==1 {"Hold SPACE for boost and bonus points"} else if n==2 {"Tap SPACE on the counter cue"} else if n==3 {"Tap SPACE on parry, then again to jab"} else {"Survive two blasts, then use the umbrella"})
+        w.box(.Top,0.0,61.0,61.0,8.0,0.85,ice)
+        w.text(.Top,0.0,62.4,3.9,dark,if win {"ENTER   /   PLAY AGAIN"} else if lost {"ENTER   /   RETRY"} else {"ENTER   /   GO!"})
+        return
+    }
+    let a=beat(g)
+    let t=g.phase
+    let ratio=(t.to_f32()/a.to_f32()).min(1.0)
+    let count=needed(g.stage)
+    w.box(.Top,0.0,2.0,98.0,12.4,1.1,dark.faded(0.94))
+    w.text(.Top,0.0,3.15,3.42,white,"0${n}   /   ${name}      ${g.score} / ${count}     ${g.points} PTS")
+    for j in 0..4u32 {
+        w.box(.Top,-44.0+j.to_f32()*5.6,9.1,4.61,2.72,0.48,if j<g.hp {red} else {kit.rgb(0x47334A)})
+    }
+    w.text(.Top,0.0,8.2,2.97,gold,"CHAIN   x ${g.chain}")
+    w.text(.Top,34.1,8.2,2.73,ice,if n==1 || n==2 {"MARCUS"} else {"BEN"})
+    w.bar(.Top,0.0,13.31,95.4,0.59,g.score.to_f32()/count.to_f32(),ice)
+    let right=side(g.score)>0.0
+    let direction=if right {"D  RIGHT"} else {"A  LEFT"}
+    let cover=(g.x-target(g.score)).abs()<1.23
+    let cue=if g.passed {"STAGE CLEAR!"} else if g.hurt>0 {"HIT!    -1 HP"} else if g.rest>0 {"NICE!"} else if n==1 {
+        let km=((speed(g.score)+if g.active {8.0} else {0.0})*3.6).to_u32()
+        let lane=if gap(g.score)<0.0 {"LEFT"} else if gap(g.score)>0.0 {"RIGHT"} else {"CENTER"}
+        "${km} KM/H    /    ${lane}    /    ${(gate(g.score)-g.meters).to_u32()} M"
+    } else if n==2 {
+        if g.guard {"SPACE    COUNTER!"} else if g.active {"KEEP LOW..."} else {"HOLD  S    DUCK!"}
+    } else if n==3 {
+        if g.guard && t>=a {"SPACE    JAB!"} else if g.guard {"BLOCKED..."} else if !g.active {"FACE   ${direction}"} else if t+30>=a {"SPACE    PARRY!"} else {"READY   /   ${direction}"}
+    } else if g.score<2 {
+        if cover {if g.active {"STAY DOWN..."} else {"HOLD  S   /   DUCK!"}} else if g.x<target(g.score) {"D    RUN RIGHT!"} else {"A    RUN LEFT!"}
+    } else if g.score==2 {
+        if g.guard {"BRACE!"} else if t+34>=a {"SPACE    OPEN!"} else {"WAIT FOR THE FLAME..."}
+    } else if g.x>1.65*(g.score-2).to_f32()-0.62 {"SPACE    THRUST!"} else {"HOLD  D    ADVANCE!"}
+    let hot=g.guard || n==3 && t+30>=a || n==4 && g.score>=2 && t+34>=a
+    w.box(.Top,0.0,83.0,77.0,10.4,1.1,if g.hurt>0 {red} else if hot || g.flash>0 {gold} else {dark.faded(0.94)})
+    w.text(.Top,0.0,84.6,4.43,if g.hurt>0 || hot || g.flash>0 {dark} else {ice},cue)
+    if n>1 && g.rest==0 {
+        w.bar(.Top,0.0,91.01,73.0,1.1,if t>a {1.0-(t-a).to_f32()/50.0} else {ratio},if hot {dark} else {red})
+    }
+}

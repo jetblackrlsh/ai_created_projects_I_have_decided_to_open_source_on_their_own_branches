@@ -1,0 +1,246 @@
+namespace game
+
+pub struct Play {
+    state: kit.State = .Menu
+    stage:u32=0
+    ready:bool=false
+    ticks:u32=0
+    phase:u32=0
+    score:u32=0
+    bank:u32=0
+    points:u32=0
+    hp:u32=4
+    chain:u32=0
+    flash:u32=0
+    hurt:u32=0
+    delay:u32=0
+    rest:u32=0
+    passed:bool=false
+    landed:bool=false
+    guard:bool=false
+    active:bool=false
+    shift:f32=0.0
+    x:f32=0.0
+    lane:f32=0.0
+    meters:f32=0.0
+}
+
+fn gap(k:u32) -> f32 {
+    let course:[f32;18]=[-4.5,0.0,4.5,0.0,-4.5,0.0,4.5,-4.5,0.0,4.5,0.0,-4.5,4.5,0.0,-4.5,4.5,-4.5,0.0]
+    course[(k%18).to_u64()]
+}
+fn gate(k:u32)->f32 { 42.0+k.to_f32()*34.0 }
+fn speed(k:u32)->f32 { if k<6 {17.0} else if k<12 {22.0} else {27.0} }
+fn side(k:u32)->f32 { if k%5==0 || k%5==3 || k%5==4 {1.0} else {-1.0} }
+fn target(k:u32)->f32 { if k==0 {-3.0} else {2.8} }
+fn needed(stage:u32)->u32 { if stage==0 {18} else if stage==1 {6} else if stage==2 {9} else {6} }
+fn beat(g:Play)->u32 { if g.stage==1 {100-g.score*6} else if g.stage==2 {99-g.score*5} else if g.score<3 {147-g.score*15} else {141} }
+fn sound(mut s:kit.Sound,k:u32,amp:f32) {s.play(.Own(k),kit.How {loud:amp})}
+fn hit(mut g:Play,mut s:kit.Sound) {
+    g.landed=false
+    g.chain=0
+    g.hurt=33
+    if g.hp>0 {g.hp-=1}
+    s.play(.Hit,kit.How {})
+    if g.hp==0 {g.state=.Lost}
+}
+fn award(mut g:Play,mut s:kit.Sound) {
+    g.landed=true
+    g.score+=1
+    g.chain+=1
+    g.points+=100+25*std.num.min(8u32,g.chain)
+    g.flash=26
+    if g.stage==0 {s.play(.Pass,kit.How {loud:0.35,pitch:1.0+g.chain.to_f32()*0.036})}
+    else {s.play(.Hit,kit.How {loud:0.75})}
+    if g.score>=needed(g.stage) {
+        g.passed=true
+        g.points+=100*g.hp
+        g.rest=85
+        if g.stage==0 {sound(mut s,10,0.8)}
+        else if g.stage==3 {sound(mut s,21,1.0)}
+        else {s.play(.Win,kit.How {loud:0.42})}
+    }
+}
+fn reset(mut g:Play) {
+    g=Play {state:.Playing,stage:g.stage,bank:g.bank,points:g.bank,x:0.0}
+}
+fn road_step(mut g:Play,i:kit.Input,mut s:kit.Sound) {
+    if g.ticks==6 {sound(mut s,11,0.86)}
+    if g.ticks==130 {sound(mut s,12,0.96)}
+    let fast=i.holds(4)
+    g.active=fast
+    let velocity=speed(g.score)+if fast {8.0} else {0.0}
+    s.hold(.Own(9),kit.How {loud:0.27,pitch:velocity/22.0})
+    if i.pressed(0) || i.pressed(1) || g.delay==0 && (i.holds(0) || i.holds(1)) {
+        g.lane=(g.lane+4.5*i.axis(0,1)).max(-4.5).min(4.5)
+        g.delay=17
+    }
+    let dx=(g.lane-g.x).clamp(-0.39,0.39)
+    g.x+=dx
+    g.shift=g.shift*0.74+dx*0.26
+    g.meters+=velocity*kit.STEP
+    if g.meters+1.68>=gate(g.score) {
+        if (g.x-gap(g.score)).abs()>1.19 {
+            hit(mut g,mut s)
+            if g.state==.Playing {g.score+=1}
+            if g.score==18 {g.passed=true ; g.rest=85 ; sound(mut s,10,0.8)}
+        } else {
+            award(mut g,mut s)
+            if fast {g.points+=75}
+        }
+    }
+}
+fn attack(mut g:Play,i:kit.Input,mut s:kit.Sound) {
+    let at=beat(g)
+    let marcus=g.stage==1
+    let d=side(g.score)
+    if g.ticks==2 {sound(mut s,if marcus {13u32} else {14u32},1.0)}
+    g.phase+=1
+    let t=g.phase
+    if t==at-29 {sound(mut s,4,0.7)}
+    if marcus {
+        g.active=i.holds(5)
+        if t==at {g.guard=g.active}
+    } else {
+        if i.holds(0) || i.holds(1) {g.shift=i.axis(0,1)}
+        g.active=g.shift*d>0.5
+        if t>=at-30 && t<=at && i.pressed(4) && g.active {
+            g.guard=true
+            sound(mut s,8,0.58)
+        }
+    }
+    if t==at && !g.guard {
+        hit(mut g,mut s)
+        g.rest=36
+        return
+    }
+    if t>at && g.guard && i.pressed(4) {
+        if marcus {sound(mut s,3,0.81)}
+        else if g.score%3==2 {sound(mut s,15,0.9)}
+        award(mut g,mut s)
+        if !g.passed {g.rest=41}
+        return
+    }
+    if t>at+if marcus {49u32} else {45u32} {
+        hit(mut g,mut s)
+        g.rest=36
+    }
+}
+fn boss(mut g:Play,i:kit.Input,mut s:kit.Sound) {
+    let at=beat(g)
+    g.phase+=1
+    let t=g.phase
+    let x=i.axis(0,1)
+    g.shift=x
+    g.active=i.holds(5)
+    if g.ticks==3 {sound(mut s,7,0.51)}
+    if g.score==2 && t==3 {sound(mut s,17,0.96)}
+    if g.score<3 {
+        if t==at-25 {sound(mut s,6,0.7)}
+        if t==at-80 && g.score==1 {sound(mut s,18,1.0)}
+        if g.score<2 {
+            g.x=(g.x+x*0.126).clamp(-5.6,5.6)
+            if t==at {g.guard=g.active && (g.x-target(g.score)).abs()<1.23}
+        } else {
+            g.x*=0.93
+            if t>=at-34 && t<=at && i.pressed(4) {g.guard=true ; sound(mut s,5,0.78)}
+        }
+        if t==at {
+            if g.guard {award(mut g,mut s)} else {hit(mut g,mut s)}
+            g.rest=46
+        }
+    } else {
+        g.x=(g.x+x*0.091).clamp(-1.0,1.65*(g.score-2).to_f32())
+        if i.pressed(4) && g.x>1.65*(g.score-2).to_f32()-0.62 {
+            sound(mut s,4,0.8)
+            if g.score<5 {sound(mut s,if g.score==3 {19u32} else {20u32},1.0)}
+            award(mut g,mut s)
+            if !g.passed {g.rest=37}
+        } else if t>=at {
+            hit(mut g,mut s)
+            g.rest=33
+        }
+    }
+}
+impl kit.Game for Play {
+    fn about()->kit.About {registered()}
+    fn meshes(_level:u32)->Vec<kit.Mesh> {[]}
+    fn start(_seed:u64,_level:u32)->Self {Play {}}
+    fn state(g:Self)->kit.State {g.state}
+    fn numbers(g:Self,mut n:kit.Numbers) {
+        n.count("level",g.stage.to_i64()+1)
+        n.count("hp",g.hp.to_i64())
+        n.count("score",g.score.to_i64())
+        n.count("points",g.points.to_i64())
+        n.count("phase",g.phase.to_i64())
+        n.number("x",g.x)
+        n.count("reel",if g.state==.Won {5i64} else if g.ready {g.stage.to_i64()+1} else {0i64})
+    }
+    fn step(mut g:Self,i:kit.Input,mut s:kit.Sound) {
+        if i.pressed(6) {g=Play {} ; return}
+        if g.state==.Menu || g.state==.Won {
+            if i.pressed(2) {g=Play {state:.Playing,ready:true,delay:1}}
+            return
+        }
+        if i.pressed(3) || g.state==.Lost && i.pressed(2) {reset(mut g) ; return}
+        if g.state==.Lost {return}
+        if g.ready {
+            if g.delay>0 {g.delay=0 ; return}
+            if i.pressed(2) {reset(mut g)}
+            return
+        }
+        g.ticks+=1
+        if g.flash>0 {g.flash-=1}
+        if g.hurt>0 {g.hurt-=1}
+        if g.delay>0 {g.delay-=1}
+        if !g.passed {s.hold(.Own(if g.stage==0 {0u32} else if g.stage<3 {1u32} else {2u32}),kit.How {loud:0.59})}
+        if g.rest>0 {
+            if g.passed && g.stage==1 && g.rest==81 {sound(mut s,16,0.91)}
+            g.rest-=1
+            if g.rest==0 {
+                if g.passed {
+                    if g.stage==3 {g.state=.Won}
+                    else {g=Play {state:.Playing,stage:g.stage+1,points:g.points,bank:g.points,ready:true,delay:1}}
+                } else {
+                    g.phase=0
+                    g.guard=false
+                    g.active=false
+                }
+            }
+            return
+        }
+        if g.stage==0 {road_step(mut g,i,mut s)}
+        else if g.stage==3 {boss(mut g,i,mut s)}
+        else {attack(mut g,i,mut s)}
+    }
+    fn auto(g:Self)->Option<kit.Moves> {
+        let t=g.phase+1
+        let a=beat(g)
+        let held:u32=0
+        if g.state==.Menu || g.ready && g.delay==0 {held=kit.holding([2])}
+        else if g.rest==0 {
+            if g.stage==0 {
+                if g.delay==0 && (g.lane-gap(g.score)).abs()>0.4 {held=kit.holding([if g.lane<gap(g.score) {1u32} else {0u32}])}
+            } else if g.stage==1 {
+                if t+24>=a && t<=a {held=kit.holding([5])}
+                if t==a+14 {held=kit.holding([4])}
+            } else if g.stage==2 {
+                held=kit.holding([if side(g.score)>0.0 {1u32} else {0u32}])
+                if t+12==a || t==a+12 {held|=kit.holding([4])}
+            } else if g.score<2 {
+                if (g.x-target(g.score)).abs()>0.13 {held=kit.holding([if g.x<target(g.score) {1u32} else {0u32}])}
+                else {held=kit.holding([5])}
+            } else if g.score==2 {
+                if t+19==a {held=kit.holding([4])}
+            } else {
+                held=kit.holding([1])
+                if t==49 {held|=kit.holding([4])}
+            }
+        }
+        .Some(kit.Moves {held})
+    }
+    fn draw(g:Self,mut p:kit.Picture) {
+        if g.stage==0 && g.state!=.Menu {road(g,mut p)} else {patio(g,mut p)}
+        hud(g,mut p.words)
+    }
+}

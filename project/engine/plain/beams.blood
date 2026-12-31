@@ -1,0 +1,55 @@
+/// Light in dusty air: a beam where the sun or the moon comes in through a window or a hole in the roof. A ray for every second pixel
+/// each way looks into the sun's shadow maps on its way (beams.wgsl), sixteen neighbours are averaged (beams_soft.wgsl), and the
+/// result is added to the light (beams_on.wgsl).
+namespace plain
+
+priv const AIR_RAW: u32 = 660
+priv const AIR_SOFT: u32 = 661
+priv const AIR_RAW_GROUP: u32 = 662
+priv const AIR_SOFT_GROUP: u32 = 663
+
+/// Half the size of the light, or nothing while no game wanted beams.
+@derive(Copy)
+struct BeamRoom { wide: u32 = 0, high: u32 = 0 }
+
+/// Whether this picture has any: without light from the sun there is nothing to scatter.
+fn has_beams(p: kit.Picture) -> bool {
+    let l = p.sun_color.light()
+    if p.beams is .Some(b) { b.much.is_finite() && b.reach.is_finite() && b.much > 0.0 && b.reach > 0.0 && l.x + l.y + l.z > 0.0 } else { false }
+}
+/// Four numbers for frame.wgsl: how much of the light a metre of air scatters, how far one looks, in how many looks.
+fn beam_floats(p: kit.Picture, level: u32) -> [f32; 4] {
+    let .Some(b) = p.beams else { return [0.0, 0.0, 0.0, 0.0] }
+    if !(b.much.is_finite() && b.reach.is_finite()) { return [0.0, 0.0, 0.0, 0.0] }
+    [b.much.clamp(0.0, 10.0), b.reach.clamp(0.0, 1000.0), if level == 0 { 10.0 } else if level == 1 { 20.0 } else { 32.0 }, 0.0]
+}
+/// Gives the air its room.
+fn Painter.fit_beams(mut p: Painter, wanted: bool) {
+    let (wide, high) = ((p.inner.0 + 1) / 2, (p.inner.1 + 1) / 2)
+    if !wanted || p.beam_room.wide == wide && p.beam_room.high == high { return }
+    if p.beam_room.wide > 0 { for id in [AIR_RAW_GROUP, AIR_SOFT_GROUP, AIR_RAW, AIR_SOFT] { p.out.free(id) } }
+    p.beam_room = BeamRoom { wide, high }
+    for (picture, group) in [(AIR_RAW, AIR_RAW_GROUP), (AIR_SOFT, AIR_SOFT_GROUP)] {
+        p.out.texture(picture, wide, high, 1, 1, .Rgba16Float, render.SAMPLED | render.TARGET)
+        p.out.group(group, ONE_LAYOUT, [(.Texture, picture), (.Sampler, SMOOTH)])
+    }
+}
+/// Adds them to the light. The depth of all that is solid is there.
+fn Painter.paint_beams(mut p: Painter) {
+    let black: Option<[f32; 4]> = .Some([0.0, 0.0, 0.0, 1.0])
+    p.out.pass(1, [render.ColorTarget { texture: AIR_RAW, clear: black }], .None)
+    p.out.use_pipeline(PIPELINES + BEAMS)
+    p.out.use_group(0, FRAME_GROUP)
+    p.out.use_group(1, p.light.group())
+    p.out.use_group(2, DEPTH_GROUP)
+    p.out.draw(3, 1, 0, 0)
+    p.out.end_pass()
+    p.over(BEAMS_SOFT, AIR_SOFT, 0, AIR_RAW_GROUP, black)
+    p.out.pass(1, [render.ColorTarget { texture: LIGHT }], .None)
+    p.out.use_pipeline(PIPELINES + BEAMS_ON)
+    p.out.use_group(0, FRAME_GROUP)
+    p.out.use_group(1, AIR_SOFT_GROUP)
+    p.out.use_group(2, DEPTH_GROUP)
+    p.out.draw(3, 1, 0, 0)
+    p.out.end_pass()
+}

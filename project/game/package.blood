@@ -1,0 +1,6 @@
+Package {
+    name: "game"
+    caps: []
+    deps: [Dep { name: "kit" }, Dep { name: "plain" }]
+    ffi: Ffi { symbols: ["orc_*"] }
+}

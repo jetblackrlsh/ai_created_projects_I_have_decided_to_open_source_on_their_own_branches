@@ -1,0 +1,340 @@
+/// Sun, moon and sky from the hour of the day (0 to 24), mapped onto the fields `Picture` already has.
+///
+///     // in `draw`:
+///     p.daylight(g.hour, kit.Day {})
+///     // or keep the numbers for lamps and rules:
+///     let d = kit.daylight(g.hour, kit.Day { turn: kit.degrees(35.0) })
+///     d.apply(mut p)
+///     if d.lamps > 0.0 { p.lamp(lantern, kit.rgb(0xFFB040), 7.0, 1.5 * d.lamps) }
+///
+/// By default the sun rises in the east (+x) at 6, crosses the south (+z) at 12 at 62 degrees and sets in the west (-x)
+/// at 18. Between -1 and -6 degrees `sun_color` stays strictly black while `sun` glides smoothly through the upper sky
+/// from the sun to the moon, so shadows, beams, glints and horizon haze never snap.
+namespace kit
+
+/// What shapes a day. Defaults give a clear mid-latitude day and an ordinary night.
+@derive(Copy, Eq, Show)
+pub struct Day {
+    /// Highest sun elevation at noon, degrees (1 to 89).
+    pub peak: f32 = 62.0
+    /// Compass rotation about +y, radians. 0 rises in +x and peaks in +z.
+    pub turn: f32 = 0.0
+    /// 0: ordinary night. 1: the sun stays at 8 degrees all night as a low amber glow; values between blend a faint glow over night.
+    pub ember: f32 = 0.0
+    /// 0: clear sky. 1: overcast — softer sun, greyer sky, higher `shade`, fewer stars.
+    pub cloudy: f32 = 0.0
+}
+
+/// Coarse part of the day for HUD plates or rules.
+@derive(Copy, Eq, Show)
+pub enum DayPhase { DeepNight, Dawn, Morning, Noon, Afternoon, Sunset, Dusk, Night }
+
+pub fn DayPhase.name(p: DayPhase) -> str {
+    match p {
+        .DeepNight => "deep night"
+        .Dawn => "dawn"
+        .Morning => "morning"
+        .Noon => "noon"
+        .Afternoon => "afternoon"
+        .Sunset => "sunset"
+        .Dusk => "dusk"
+        .Night => "night"
+    }
+}
+
+/// Light and sky for one hour of the day.
+@derive(Copy, Eq, Show)
+pub struct Daylight {
+    /// Wrapped hour, 0 to 24.
+    pub hour: f32
+    /// Effective elevation of the sun, degrees.
+    pub elevation: f32
+    /// Azimuth in degrees: 0 north (-z), 90 east (+x), 180 south (+z), 270 west (-x), before `Day.turn`.
+    pub azimuth: f32
+    /// Unit vector towards the active main light: the sun above -1 degree, the moon below it.
+    pub sun: Vec3
+    /// Unit vector towards the sun itself (including below the horizon).
+    pub sun_dir: Vec3
+    /// Unit vector towards the moon, opposite the sun and higher in the sky.
+    pub moon_dir: Vec3
+    /// Colour of the active main light for `Picture.sun_color`.
+    pub sun_color: Color
+    /// Zenith colour for `Picture.sky`.
+    pub sky: Color
+    /// Horizon colour for `Picture.horizon`.
+    pub horizon: Color
+    /// Ambient share (0 to 1) for `Picture.shade`.
+    pub shade: f32
+    /// Star strength (0 by day, up to 0.75 at clear deep night) for `Picture.stars`.
+    pub stars: f32
+    /// Full-daylight factor, 0 at or below the horizon to 1 from 12 degrees up.
+    pub day: f32
+    /// Night darkness, 0 from 2 degrees up to 0.86 in deep night.
+    pub darkness: f32
+    /// How strongly night lamps should burn, 0 by day to 1 in night (follows the real sun even with `ember`).
+    pub lamps: f32
+    /// How much `Day.ember` holds the night sky (0 by day or with `ember == 0`).
+    pub glow: f32
+    pub phase: DayPhase
+}
+
+/// From this peak on degrees below the horizon are what they are.
+priv const DL_LOW_PEAK: f32 = 25.0
+/// Low horizon angle held all night when `Day.ember` is 1, degrees.
+priv const DL_EMBER_E: f32 = 8.0
+priv const DL_MOON: Color = Color { r: 138, g: 146, b: 182 }
+priv const DL_EMBER_SUN: Color = Color { r: 232, g: 172, b: 70 }
+priv const DL_EMBER_SKY: Color = Color { r: 58, g: 46, b: 32 }
+priv const DL_EMBER_HORIZON: Color = Color { r: 200, g: 138, b: 68 }
+
+priv fn dl_smooth(t: f32) -> f32 {
+    let k = t.clamp(0.0, 1.0)
+    k * k * (3.0 - 2.0 * k)
+}
+
+priv fn dl_table_color(e: f32, keys: [(f32, Color)], smooth_curve: bool) -> Color {
+    if e <= keys[0].0 { return keys[0].1 }
+    for i in 1..keys.len() {
+        let (e0, c0) = keys[i - 1]
+        let (e1, c1) = keys[i]
+        if e <= e1 {
+            let t = (e - e0) / (e1 - e0)
+            return c0.mix(c1, if smooth_curve { dl_smooth(t) } else { t })
+        }
+    }
+    keys[keys.len() - 1].1
+}
+
+priv fn dl_table_f32(e: f32, keys: [(f32, f32)]) -> f32 {
+    if e <= keys[0].0 { return keys[0].1 }
+    for i in 1..keys.len() {
+        let (e0, v0) = keys[i - 1]
+        let (e1, v1) = keys[i]
+        if e <= e1 {
+            let t = dl_smooth((e - e0) / (e1 - e0))
+            return v0 + (v1 - v0) * t
+        }
+    }
+    keys[keys.len() - 1].1
+}
+
+/// Sun colour by elevation, blending smoothly between morning (rose-gold) and evening (amber-red) palettes.
+priv fn dl_sun_tint(e: f32, pm: f32) -> Color {
+    let morning: [(f32, Color); 5] = [
+        (-4.0, Color { r: 164, g: 140, b: 156 }),
+        (0.0, Color { r: 214, g: 160, b: 148 }),
+        (5.0, Color { r: 240, g: 196, b: 164 }),
+        (14.0, Color { r: 244, g: 224, b: 202 }),
+        (32.0, Color { r: 242, g: 236, b: 224 }),
+    ]
+    let evening: [(f32, Color); 5] = [
+        (-4.0, Color { r: 154, g: 110, b: 110 }),
+        (0.0, Color { r: 226, g: 124, b: 84 }),
+        (5.0, Color { r: 242, g: 172, b: 118 }),
+        (14.0, Color { r: 244, g: 212, b: 180 }),
+        (32.0, Color { r: 242, g: 236, b: 224 }),
+    ]
+    if e < morning[0].0 { return DL_MOON }
+    dl_table_color(e, morning, false).mix(dl_table_color(e, evening, false), pm)
+}
+
+/// Zenith sky colour by elevation, blending smoothly from dawn (cold lilac) to dusk (warm violet).
+priv fn dl_sky_color(e: f32, pm: f32) -> Color {
+    let dawn: [(f32, Color); 6] = [
+        (-14.0, rgb(0x070D20)),
+        (-6.0, rgb(0x1A2548)),
+        (0.0, rgb(0x2E4A84)),
+        (6.0, rgb(0x3462A8)),
+        (18.0, rgb(0x346EBA)),
+        (36.0, rgb(0x306CBC)),
+    ]
+    let dusk: [(f32, Color); 6] = [
+        (-14.0, rgb(0x070D20)),
+        (-6.0, rgb(0x263672)),
+        (0.0, rgb(0x2D4280)),
+        (6.0, rgb(0x3858A2)),
+        (18.0, rgb(0x366AB6)),
+        (36.0, rgb(0x306CBC)),
+    ]
+    dl_table_color(e, dawn, true).mix(dl_table_color(e, dusk, true), pm)
+}
+
+/// Horizon colour by elevation, blending smoothly from sunrise rose to sunset amber.
+priv fn dl_horizon_color(e: f32, pm: f32) -> Color {
+    let dawn: [(f32, Color); 6] = [
+        (-14.0, rgb(0x16223C)),
+        (-6.0, rgb(0x5A5674)),
+        (0.0, rgb(0xD8A89A)),
+        (6.0, rgb(0xE8C8AC)),
+        (18.0, rgb(0xD0D8DE)),
+        (36.0, rgb(0xB8D2E2)),
+    ]
+    let dusk: [(f32, Color); 6] = [
+        (-14.0, rgb(0x16223C)),
+        (-6.0, rgb(0x715E86)),
+        (0.0, rgb(0xE8926A)),
+        (6.0, rgb(0xEEB688)),
+        (18.0, rgb(0xDFD0BC)),
+        (36.0, rgb(0xB8D2E2)),
+    ]
+    dl_table_color(e, dawn, true).mix(dl_table_color(e, dusk, true), pm)
+}
+
+priv fn dl_shade_at(e: f32) -> f32 {
+    dl_table_f32(e, [(-14.0, 0.30), (-6.0, 0.46), (0.0, 0.48), (6.0, 0.44), (18.0, 0.41), (36.0, 0.38)])
+}
+
+/// Pulls a colour toward cool overcast grey while keeping its brightness.
+priv fn dl_overcast(c: Color, amount: f32) -> Color {
+    let l = c.r.to_f32() * 0.30 + c.g.to_f32() * 0.59 + c.b.to_f32() * 0.11
+    let grey = Color {
+        r: (l * 0.96).clamp(0.0, 255.0).round().to_u8()
+        g: (l * 0.99).clamp(0.0, 255.0).round().to_u8()
+        b: (l * 1.05).clamp(0.0, 255.0).round().to_u8()
+    }
+    c.mix(grey, amount)
+}
+
+/// Coarse phase for an hour (wrapped to 0..24).
+pub fn day_phase(hour: f32) -> DayPhase {
+    let h = std.f32.rem_euclid(hour, 24.0)
+    if h < 5.0 { .DeepNight }
+    else if h < 7.0 { .Dawn }
+    else if h < 11.0 { .Morning }
+    else if h < 14.0 { .Noon }
+    else if h < 17.0 { .Afternoon }
+    else if h < 18.3 { .Sunset }
+    else if h < 19.5 { .Dusk }
+    else { .Night }
+}
+
+/// Moon direction opposite an unturned sun vector, raised above the horizon so moonlight stays high.
+priv fn dl_moon_dir(sun_vec: Vec3) -> Vec3 {
+    vec3(-sun_vec.x * 0.6, (-sun_vec.y).max(0.35), -sun_vec.z * 0.6 + 0.3).unit_or(UP)
+}
+
+/// Smooth high-altitude arc from `sun_raw` (`k = 0`) to `moon_raw` (`k = 1`).
+/// Lifting through `y ~ 0.94` keeps `dot(horizon, sun)^5.5` near zero so no dark haze patch wanders across the horizon,
+/// while keeping `|xz| >= 0.34` so horizontal ambient lighting rotates cleanly without flipping.
+priv fn dl_handover_dir(sun_raw: Vec3, moon_raw: Vec3, k: f32) -> Vec3 {
+    let y0 = std.f32.atan2(sun_raw.x, sun_raw.z)
+    let y1 = std.f32.atan2(moon_raw.x, moon_raw.z)
+    let yaw = y0 + turn_between(y0, y1) * k
+    let base_y = sun_raw.y + (moon_raw.y - sun_raw.y) * k
+    let top_y = moon_raw.y.max(0.94)
+    let y = (base_y + 0.75 * (k * std.f32.PI).sin()).clamp(-0.95, top_y)
+    let r = (1.0 - y * y).max(0.01).sqrt()
+    vec3(r * yaw.sin(), y, r * yaw.cos())
+}
+
+/// Computes sun, moon, sky, horizon and shade for `hour` (0 to 24, wrapping) and `shape`.
+pub fn daylight(hour: f32, shape: Day) -> Daylight {
+    let finite = hour.is_finite() && shape.peak.is_finite() && shape.turn.is_finite() && shape.ember.is_finite() && shape.cloudy.is_finite()
+    let h = if finite { std.f32.rem_euclid(hour, 24.0) } else { hour }
+    let peak = shape.peak.clamp(1.0, 89.0)
+    let real = peak * (((h - 6.0) / 24.0) * std.f32.TAU).sin()
+    let ember_k = shape.ember.clamp(0.0, 1.0)
+    let cloudy = shape.cloudy.clamp(0.0, 1.0)
+    // Night comes by how deep the sun is. Where it stays low by day it stays shallow by night, too, so there each degree counts for more.
+    let depth = if real < 0.0 { real * (DL_LOW_PEAK / peak).max(1.0) } else { real }
+    let glow = ember_k * ((DL_EMBER_E - depth) / 16.0).clamp(0.0, 1.0)
+    let holds = glow > 0.0 && ember_k >= 1.0
+    let e = if holds { DL_EMBER_E } else { real }
+    let deep = if holds { DL_EMBER_E } else { depth }
+    let az = if finite { std.f32.rem_euclid(90.0 + 15.0 * (h - 6.0), 360.0) } else { hour }
+    let (er, ar) = (degrees(e), degrees(az))
+    // +x east, +y up, +z south (so -z is north / ahead).
+    let sun_raw = vec3(er.cos() * ar.sin(), er.sin(), -er.cos() * ar.cos())
+    let moon_raw = dl_moon_dir(sun_raw)
+    let sun_dir = sun_raw.turned(shape.turn)
+    let moon = moon_raw.turned(shape.turn)
+    let sun = if !finite {
+        vec3(std.f32.NAN, std.f32.NAN, std.f32.NAN)
+    } else if deep >= -1.0 {
+        sun_dir
+    } else if deep <= -6.0 {
+        moon
+    } else {
+        dl_handover_dir(sun_raw, moon_raw, dl_smooth((-1.0 - deep) / 5.0)).turned(shape.turn)
+    }
+
+    let day = (er.sin() / degrees(12.0).sin()).clamp(0.0, 1.0)
+    let darkness = if deep >= 2.0 { 0.0 } else { 0.86 * ((2.0 - deep) / 14.0).clamp(0.0, 1.0) }
+    let lamps = ((5.0 - depth) / 9.0).clamp(0.0, 1.0)
+    let glow_s = dl_smooth(glow)
+    // 0 at dawn (6h), 1 at dusk (18h), smoothly 0.5 across noon and midnight so low-peak days never jump.
+    let pm = dl_smooth(0.5 - 0.5 * (((h - 6.0) / 24.0) * std.f32.TAU).cos())
+
+    let black = Color {}
+    let sun_color = if deep >= -1.0 {
+        let base_tint = dl_sun_tint(deep, pm)
+        let tinted = if glow > 0.0 { base_tint.mix(DL_EMBER_SUN, glow_s) } else { base_tint }
+        // Fade with zero slope to black at -1 degree so shadows, beams, glints and horizon tint never snap.
+        let rise = dl_smooth(((deep + 1.0) / 4.0).clamp(0.0, 1.0))
+        let veil = (1.0 - 0.55 * cloudy).clamp(0.0, 1.0)
+        black.mix(tinted, rise * veil)
+    } else if deep <= -6.0 {
+        let moon_k = dl_smooth(((-6.0 - deep) / 4.0).clamp(0.0, 1.0))
+        let moon_tint = if glow > 0.0 { DL_MOON.mix(DL_EMBER_SUN, glow_s * 0.5) } else { DL_MOON }
+        // Clouds halve moonlight rather than extinguishing it so nights stay readable.
+        black.mix(moon_tint, (0.72 * moon_k * (1.0 - 0.5 * cloudy)).clamp(0.0, 1.0))
+    } else {
+        // Strictly black throughout the sun-to-moon swing so no disc, shadow, beam or glint moves across the sky.
+        black
+    }
+
+    let sky = dl_sky_color(deep, pm)
+    let horizon = dl_horizon_color(deep, pm)
+    if glow > 0.0 {
+        sky = sky.mix(DL_EMBER_SKY, glow_s)
+        horizon = horizon.mix(DL_EMBER_HORIZON, glow_s)
+    }
+    if cloudy > 0.0 {
+        sky = dl_overcast(sky, 0.72 * cloudy)
+        horizon = dl_overcast(horizon, 0.65 * cloudy)
+        // Overcast narrows the gap between zenith and horizon.
+        sky = sky.mix(horizon, 0.35 * cloudy)
+    }
+
+    let base_shade = dl_shade_at(deep)
+    let overcast_shade = 0.45 + 0.35 * day
+    let shade = if !finite { std.f32.NAN } else { base_shade + (overcast_shade - base_shade) * cloudy }
+    // Stars come only when the sky has lost its colours, from 5 degrees down to 14 (the sky and mirror shaders blend over 0..0.25).
+    let stars = 0.75 * dl_smooth(((-5.0 - deep) / 9.0).clamp(0.0, 1.0)) * (1.0 - glow_s) * (1.0 - cloudy)
+
+    Daylight {
+        hour: h
+        elevation: e
+        azimuth: az
+        sun
+        sun_dir
+        moon_dir: moon
+        sun_color
+        sky
+        horizon
+        shade
+        stars
+        day
+        darkness
+        lamps
+        glow
+        phase: day_phase(h)
+    }
+}
+
+/// Applies `sun`, `sun_color`, `sky`, `horizon`, `shade` and `stars` to a picture, leaving `beams`, `reflect`, `wet` and `sea`
+/// untouched. Between -1 and -6 degrees `sun_color` stays black while `sun` glides smoothly to the moon, so shadows,
+/// `p.beams` and horizon haze hand over cleanly.
+pub fn Daylight.apply(d: Daylight, mut p: Picture) {
+    p.sun = d.sun
+    p.sun_color = d.sun_color
+    p.sky = d.sky
+    p.horizon = d.horizon
+    p.shade = d.shade
+    p.stars = d.stars
+}
+
+/// Shorthand for `kit.daylight(hour, shape).apply(mut p)`.
+pub fn Picture.daylight(mut p: Picture, hour: f32, shape: Day) {
+    daylight(hour, shape).apply(mut p)
+}

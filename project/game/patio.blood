@@ -1,0 +1,154 @@
+namespace game
+fn rz(a:f32)->kit.Turn {kit.turn_about(kit.vec3(0.0,0.0,1.0),a)}
+fn yaw(a:f32)->kit.Turn {kit.turn_about(kit.UP,a)}
+fn obj(mut p:kit.Picture,k:u32,at:kit.Vec3,r:kit.Turn,s:f32) {
+    p.add(kit.Thing {shape:.Model(k),at,turn:r,size:kit.vec3(s,s,s)})
+}
+fn link(mut p:kit.Picture,a:kit.Vec3,b:kit.Vec3,r:f32,c:u32) {
+    let v=b.minus(a)
+    let u=v.unit()
+    let t=if u.y< -0.999 {rz(3.14159)} else {kit.Turn {x:u.z,z:-u.x,w:1.0+u.y}.tidy()}
+    p.solid(kit.capsule(a.mix(b,0.5),r,v.length()+r*2.0).turned(t),kit.rgb(c))
+}
+fn fighter(mut p:kit.Picture,k:u32,x:f32,z:f32,d:f32,t:f32,low:f32,kick:f32,reach:f32,stun:f32,mode:u32) {
+    let colors:[u32;5]=[0xFF8626,0x1AC7BF,0x313655,0x824994,0x638555]
+    let skin:[u32;5]=[0x905038,0xAF633A,0xD48D64,0xEDAF84,0x915844]
+    let c=colors[k.to_u64()]
+    let flesh=skin[k.to_u64()]
+    let up=if mode==2 {3.05} else if mode==1 {1.93} else {1.1}
+    let flip=kick*up*d+stun*d*0.94-low*d*0.37
+    let rot=rz(flip)
+    let face=yaw(-d*2.37+if mode==1 {kick*6.28} else {0.0}).then(rot)
+    let hip=kit.vec3(x,1.18+0.045*(t*5.0).sin()-low*0.59+kick*(if mode==2 {1.18} else if mode==1 {0.39} else {-0.49}),z)
+    obj(mut p,k*2+2,hip,face,1.0)
+    obj(mut p,k*2+1,hip.plus(rot.apply(kit.vec3(0.0,1.53,0.0))),face,1.0)
+    for l in [-1.0f32,1.0] {
+        let f=l*d>0.0
+        let h=hip.plus(kit.vec3(l*0.19,0.0,-d*l*0.12))
+        let toe=kit.vec3(x+l*(0.54+low*0.19),0.18,z-l*d*0.28).mix(hip.plus(rot.apply(kit.vec3(l*1.09,-1.23,l*0.28))),kick)
+        let knee=h.mix(toe,0.5).plus(kit.vec3(d*(0.19+low*0.35)*(1.0-kick),0.0,0.05))
+        link(mut p,h,knee,0.203,0x26233E)
+        link(mut p,knee,toe,0.163,0x313350)
+        link(mut p,toe,toe.plus(rot.apply(kit.vec3(0.24*d,0.0,0.0))),0.177,0xFFF1CD)
+        let shoulder=hip.plus(rot.apply(kit.vec3(0.29*l,0.81,-d*l*0.31)))
+        let jab=if f {reach} else {0.0}
+        let fist=hip.plus(rot.apply(kit.vec3(d*(if f {0.77+jab*0.93} else {0.21}),if k==1 {0.43} else {0.96+jab*0.27},if f {-0.13} else {0.69})))
+        let elbow=shoulder.mix(fist,0.5).plus(rot.apply(kit.vec3(-0.24*d*(1.0-jab),-0.48*(1.0-jab),0.03)))
+        link(mut p,shoulder,elbow,0.167,c)
+        link(mut p,elbow,fist,0.14,if k<2 {c} else {flesh})
+        p.solid(kit.ball(fist,0.208),kit.rgb(flesh))
+        if k>=2 {link(mut p,elbow.mix(fist,0.23),elbow.mix(fist,0.58),0.153,0x811834)}
+    }
+}
+fn beast(mut p:kit.Picture,base:kit.Vec3,t:f32,fire:f32) {
+    let r=yaw(1.27)
+    obj(mut p,18,base,r,1.0)
+    let head=base.plus(r.apply(kit.vec3(0.0,3.42+0.135*(3.0*t).sin(),-2.47)))
+    obj(mut p,15,head,r,1.0)
+    obj(mut p,16,head.plus(r.apply(kit.vec3(0.0,-0.6,-0.68))),kit.turn_about(kit.vec3(1.0,0.0,0.0),-0.26-fire*0.67).then(r),1.0)
+    for l in [-1.0f32,1.0] {
+        obj(mut p,17,base.plus(r.apply(kit.vec3(l*0.9,2.72,0.45))),yaw(if l>0.0 {3.14159} else {0.0}).then(rz(l*0.45*(4.0*t).sin())).then(r),1.0)
+    }
+    let mouth=head.plus(r.apply(kit.vec3(0.0,-0.96,-2.22)))
+    if fire>0.0 {
+        p.lamp(mouth,kit.rgb(0xFF5810),5.0,6.0)
+        for i in 0..42 {
+            let n=i.to_f32()
+            let q=n/42.0+t*3.2
+            let a=(q-q.floor())*fire
+            let v=mouth.mix(kit.vec3(-7.0,1.29,0.0),a).plus(kit.vec3(0.0,(n*3.74).sin()*a,0.4*n.sin()))
+            p.solid(kit.ball(v,0.22+0.36*a),kit.rgb(if i%3==0 {0xFF5B11} else {0xFFCE37}))
+        }
+    }
+}
+fn patio(g:Play,mut p:kit.Picture) {
+    let t=g.ticks.to_f32()/60.0
+    let bossfight=g.stage==3
+    let title=g.state==.Menu
+    let shake=g.hurt.to_f32()*0.006*(t*76.0).sin()
+    let focus=if bossfight {(g.x*0.63).max(0.0)} else {0.0}
+    p.camera=kit.camera(kit.vec3(focus+shake,if bossfight {4.42} else {2.87},if title {10.91} else if bossfight {12.96} else {9.31}),kit.vec3(focus,if title {2.31} else if bossfight {2.54} else {1.86},0.0),42.0)
+    p.sky=kit.rgb(0x464794)
+    p.horizon=kit.rgb(0xFFAD70)
+    p.sun=kit.vec3(-0.52,0.78,0.46)
+    p.sun_color=kit.rgb(0xFFE1BA)
+    p.exposure=1.36
+    tile(mut p,0.0,-0.16,0.0,51.0,0.3,31.0,0xB38979)
+    for j in 0..14 {
+        tile(mut p,j.to_f32()*2.0-13.0,0.0,0.0,0.026,0.01,20.0,0x785969)
+        tile(mut p,0.0,0.0,j.to_f32()*2.0-10.0,32.0,0.01,0.026,0x785969)
+    }
+    tile(mut p,0.0,3.46,-6.7,46.0,7.0,1.0,0xB0523F)
+    tile(mut p,0.0,6.9,-6.25,46.0,0.32,1.4,0x382239)
+    for j in 0..9 {
+        let x=j.to_f32()*4.42-17.68
+        tile(mut p,x,2.49,-6.05,3.87,4.67,0.25,0x341830)
+        tile(mut p,x,2.49,-5.89,3.59,4.39,0.14,0x23536A)
+        tile(mut p,x,2.49,-5.74,0.12,4.39,0.14,0x42223B)
+        tile(mut p,x,3.43,-5.74,3.7,0.13,0.14,0x42223B)
+        for l in [-1.0f32,1.0] {
+            tile(mut p,x+l,3.17,-5.65,0.04,1.36,0.1,0x311931)
+            p.solid(kit.ball(kit.vec3(x+l,2.56,-5.63),0.21),kit.rgb(0xFFBC54))
+        }
+        for b in 0..6 {tile(mut p,x-1.84+b.to_f32()*0.737,4.91,-5.15,0.739,0.49,2.13,if b%2==0 {0xFFE6B6} else {0xC53242})}
+        obj(mut p,11,kit.vec3(x,0.0,-3.71),yaw(0.0),1.0)
+        obj(mut p,12,kit.vec3(x-1.1,0.0,-3.72),yaw(-1.26),1.0)
+        if j%2==1 {obj(mut p,14,kit.vec3(x,1.63,-3.71),yaw(0.0),1.37)}
+    }
+    let success=g.rest>0 && g.landed
+    let k=if success && g.score>0 {g.score-1} else {g.score}
+    let pulse=g.flash.to_f32()/26.0
+    let action=(pulse*2.63).sin()
+    if title {
+        beast(mut p,kit.vec3(7.28,0.0,-1.61),t,0.0)
+        fighter(mut p,0,-2.3,2.6,1.0,t,0.0,0.0,0.0,0.0,0)
+        fighter(mut p,1,-0.4,2.8,1.0,t,0.0,0.0,0.0,0.0,0)
+        return
+    }
+    let ratio=if g.rest>0 {1.0} else {(g.phase.to_f32()/beat(g).to_f32()).min(1.0)}
+    let d=if bossfight {1.0} else {side(k)}
+    let ben=g.stage!=1
+    let duck=if g.active && (!ben || bossfight && k<2) {1.0-action} else {0.0}
+    let aim=if g.stage==2 && g.shift!=0.0 {g.shift} else {d}
+    if bossfight {
+        let x=if k>=3 {(k-3).to_f32()*1.65} else {0.0}
+        let fly=if g.passed {1.0-g.rest.to_f32()/85.0} else {0.0}
+        beast(mut p,kit.vec3((if k<2 {8.85} else {8.09})+x+1.65*kit.soft(1.0,0.0,pulse)*(if success && k>=3 {1.0} else {0.0})+fly*9.0,fly*7.0,-1.64),t,if k<3 && ratio>0.84 && (g.rest==0 || g.rest>20) {if k==2 && g.guard {0.16} else {kit.soft(0.84,1.0,ratio)}} else {0.0})
+        if k<2 {
+            for j in 0..2u32 {
+                let a=target(j)
+                obj(mut p,21,kit.vec3(a+0.56,1.09,-0.84),yaw(0.61),1.0)
+                if j==k {
+                    tile(mut p,a,0.032,0.0,2.46,0.05,1.77,0x3BFFCE)
+                    p.lamp(kit.vec3(a,0.54,0.5),kit.rgb(0x00FFCD),2.51,2.2)
+                }
+            }
+        }
+    } else {
+        let distance=4.6-ratio*2.61+2.38*action
+        fighter(mut p,2+k/(if ben {3u32} else {2u32}),d*distance,0.0,-d,t,0.0,0.0,kit.soft(0.71,1.0,ratio)*(1.0-action),action,0)
+        tile(mut p,d*distance,0.028,0.0,1.64,0.04,1.15,0xFF4146)
+    }
+    fighter(mut p,if ben {1u32} else {0u32},g.x,0.0,aim,t,duck,if ben {0.0} else {action},if ben {action} else {0.0},g.hurt.to_f32()*0.021,k/2)
+    if ben {
+        let open=bossfight && (k>2 || k==2 && g.guard)
+        let pole=rz(-aim*(if open {1.43} else if g.guard {0.12} else {0.48+action*1.06}))
+        let grip=kit.vec3(g.x+aim*(0.79+action*0.94),1.57-duck*0.54,0.12)
+        obj(mut p,if open {14u32} else {13u32},grip,pole,1.0)
+        if open && (k>2 || success) {
+            for j in 0..17 {
+                let a=j.to_f32()*0.3696
+                obj(mut p,19,grip.plus(pole.apply(kit.vec3(1.22*a.cos(),1.47,1.22*a.sin()))),rz(-0.44),1.0+0.42*(t*21.0+a*5.0).sin())
+            }
+            p.lamp(grip,kit.rgb(0xFF7514),4.7,4.0)
+        }
+    }
+    if pulse>0.0 {
+        for j in 0..14 {
+            let a=j.to_f32()*2.4
+            let pos=kit.vec3(g.x+d*1.74,1.58,0.72)
+            let v=kit.vec3(a.cos(),a.sin(),0.1).times(2.7*(1.0-pulse))
+            link(mut p,pos.plus(v),pos.plus(v.times(1.32)),0.061*pulse,0xFFDD59)
+        }
+    }
+}

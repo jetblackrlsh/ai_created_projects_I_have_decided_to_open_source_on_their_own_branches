@@ -1,0 +1,10 @@
+seed 1
+level medium
+hold begin 1
+wait 1
+hold begin 1
+wait 1100
+expect state = lost
+hold retry 1
+expect state = playing
+expect hp = 4
