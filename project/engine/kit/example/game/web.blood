@@ -1,0 +1,70 @@
+/// What the page and the `orc` command call. The same in every game whose struct is called `Play`: nothing to change
+/// here. What each one means stands in cli/CONTRACT.md.
+namespace game
+
+@export("orc_abi")
+pub fn orc_abi() -> u32 { 1 }
+@export("orc_about")
+pub fn orc_about(mut out: [u8]) -> u32 { plain.about<Play>(mut out) }
+@export("orc_new")
+pub fn orc_new(seed: u64, level: u32) -> u64 { plain.new_game<Play>(seed, level) }
+@export("orc_scene")
+pub fn orc_scene(h: u64, name: [u8]) { plain.scene<Play>(h, name) }
+@export("orc_free")
+pub fn orc_free(h: u64) { plain.free<Play>(h) }
+@export("orc_step")
+pub fn orc_step(h: u64, held: u32, look_x: f32, look_y: f32, point_x: f32, point_y: f32, wheel: f32) {
+    plain.step<Play>(h, kit.Moves { held, look_x, look_y, point_x, point_y, wheel })
+}
+@export("orc_draw")
+pub fn orc_draw(h: u64, width: u32, height: u32, between: f32) { plain.draw<Play>(h, width, height, between) }
+@export("orc_commands")
+pub fn orc_commands(h: u64, mut out: [u8]) -> u32 { plain.commands<Play>(h, mut out) }
+@export("orc_clear")
+pub fn orc_clear(h: u64) { plain.clear<Play>(h) }
+@export("orc_numbers")
+pub fn orc_numbers(h: u64, mut out: [u8]) -> u32 { plain.numbers<Play>(h, mut out) }
+@export("orc_camera")
+pub fn orc_camera(h: u64, mut out: [f32]) -> u32 { plain.camera<Play>(h, mut out) }
+@export("orc_problem")
+pub fn orc_problem(h: u64, mut out: [u8]) -> u32 { plain.problem<Play>(h, mut out) }
+@export("orc_auto")
+pub fn orc_auto(h: u64, mut out: [f32]) -> u32 { plain.auto<Play>(h, mut out) }
+@export("orc_free_camera")
+pub fn orc_free_camera(h: u64, x: f32, y: f32, z: f32, to_x: f32, to_y: f32, to_z: f32, lens: f32) {
+    plain.free_camera<Play>(h, kit.vec3(x, y, z), kit.vec3(to_x, to_y, to_z), lens)
+}
+@export("orc_want")
+pub fn orc_want(h: u64, i: u32, mut out: [u8]) -> u32 { plain.want<Play>(h, i, mut out) }
+@export("orc_spare")
+pub fn orc_spare(h: u64, mut out: [u8]) -> u32 { plain.spare<Play>(h, mut out) }
+@export("orc_waits")
+pub fn orc_waits(h: u64) -> u32 { plain.waits<Play>(h) }
+@export("orc_file")
+pub fn orc_file(h: u64, i: u32, ok: u32, bytes: [u8]) { plain.file<Play>(h, i, ok, bytes) }
+@export("orc_job")
+pub fn orc_job(h: u64, mut out: [u8]) -> u32 { plain.job<Play>(h, mut out) }
+@export("orc_run_job")
+pub fn orc_run_job(job: [u8], mut out: [u8]) -> u32 { plain.run_job(job, mut out) }
+@export("orc_job_done")
+pub fn orc_job_done(h: u64, result: [u8]) { plain.job_done<Play>(h, result) }
+@export("orc_calm")
+pub fn orc_calm(h: u64, on: u32) { plain.calm<Play>(h, on) }
+@export("orc_took")
+pub fn orc_took(h: u64, between: f32, work: f32) { plain.took<Play>(h, between, work) }
+@export("orc_words")
+pub fn orc_words(h: u64, mut out: [u8]) -> u32 { plain.words<Play>(h, mut out) }
+@export("orc_draw_stats")
+pub fn orc_draw_stats(h: u64, mut out: [u8]) -> u32 { plain.draw_stats<Play>(h, mut out) }
+@export("orc_inspect")
+pub fn orc_inspect(h: u64, mode: u32, mut out: [u8]) -> u32 { plain.inspect<Play>(h, mode, mut out) }
+@export("orc_sounds")
+pub fn orc_sounds(mut out: [u8]) -> u32 { plain.sounds<Play>(mut out) }
+@export("orc_sound")
+pub fn orc_sound(i: u32, mut out: [f32]) -> u32 { plain.sound<Play>(i, mut out) }
+@export("orc_heard")
+pub fn orc_heard(h: u64, mut out: [u8]) -> u32 { plain.heard<Play>(h, mut out) }
+@export("orc_save")
+pub fn orc_save(h: u64, mut out: [u8]) -> u32 { plain.save<Play>(h, mut out) }
+@export("orc_load")
+pub fn orc_load(h: u64, bytes: [u8]) -> u32 { plain.load<Play>(h, bytes) }

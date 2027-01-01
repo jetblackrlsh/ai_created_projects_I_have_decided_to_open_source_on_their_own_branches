@@ -1,0 +1,108 @@
+Start frame	End exclusive	Action	Camera	Dialogue starts	Impacts
+0	120	Establish council under siege	-21 -6 38 0 -8 -9 41 3 2 -2 -4	11–118 N The Super Guy Council building is home to the world’s greatest heroes.	
+120	192	Reveal the trapped heroes	-4 3 7 0 2 0 43 1.1 -.08 -.47 3	125–231 N Most of them are now tangled in thorny vines, unable to escape.	
+192	240	Thorns hold fast	4 3 5 3 2.9 0 32 -.5 .3 -.46 -6		
+240	288	Vego laughs above them	0 1 6 4 3 -2 32 .7 .34 -.66 6	244–277 V Ha ha ha ha ha!	
+288	340	Missed the meeting	see intro and fate camera branches	293–371 N One hero missed the meeting. Super Pizza Pie Man.	
+340	384	Reveal the mask	see intro and fate camera branches		
+384	468	Pizza calls from the street	1 -16 4 -4 -14 0 33 -.42 .5 -.06 -4	388–462 P Vego Man! Why are you attacking the Super Guy Council?	
+468	522	Recall the tryout	-1 -13 2 -4 -14.58 0 33 -.4 -.11 .09 0	472–515 P Didn’t you try out here back in the day?	
+522	586	Rejection	1 1 1 4 3.18 -2 34 .11 .26 -.29 4	528–573 V I did, and they rejected me!	
+586	656	Ultimatum	1 3 0 4 3.46 -2 29 .32 -.21 -.3 -5	587–650 V If I can’t be a hero, then no one can!	
+656	692	Fingers blaze	1.12 2.56 .48 4 3.48 -2 43 -.07 .38 -.42 7	664–730 N Vego controls every root beneath his feet.	691
+692	720	Pavement fractures	-1 -17.34 2 -4 -17.72 0 34 -.6 1 -.2 -8		
+720	753	Whip up dough	-2 -16 6 -4 -15 0 44 -.45 -.51 -.59 6		
+753	783	Insert • Whip up dough	-5 -11.22 5 -4 -14.32 0 51 1.14 -.37 -.44 13-9*q	753–806 N Can spinning dough outrun those thorns?	
+783	805	Vines break through	-8 -12 11 -4 -15 0 39 .9 -1 -1 -9		804
+805	816	Insert • Vines break through	-2 -17.49 4 -4 hy+1 0 59 -3 2 0 -15		
+816	843	Rising escape	1 -11 9 -4 hy+2 0 45 -.8 4 -.8 8		
+843	864	Insert • Rising escape	-1 -8 4 -4 hy+3.24 0 42 -1.55 8 .81 16-18*q		
+864	896	Clear the thorns	-10 -3 4 -4 hy+2 0 51 1 2 0 -12		
+896	929	Insert • Clear the thorns	-1 4 5 -4 hy+2 0 43 -.8 1.7 -1.5 -9+14*q		
+929	996	Vego notices the escapee	1 2 2 4 2.9 0 36 .16 .29 -.32 3	935–1046 V How annoying, I could have sworn I had captured everyone at the start of the meeting!	
+996	1048	Meeting ambush explained	1 3 1 4 3.37 0 32 .35 -.16 -.13 -4		
+1048	1062	Touchdown and shield change	1 2 11 0 2 0 42 -.4 .16 -1 0		
+1062	1080	Insert • Touchdown and shield change	-2 .34 4 -4 1.5 0 54 .54 1.3 -.61 8-9*q		1064
+1080	1128	Delivery excuse	0 2 4 -4 2.8 0 37 -.41 0 -.19 -3	1087–1124 P I had to complete a delivery.	
+1128	1188	Free pizza guarantee	-1.1 3 1 -4 3.5 0 37 -.26 -.15 .13 2	1132–1177 P Fifteen minutes or it would have been free!	
+1188	1224	Counter threat	1 2 1 4 3.3 0 30 .51 .3 .1 -7	1192–1227 V You won’t be free for long!	
+1224	1230	Vine blast	0 3 9 0 2.2 0 40 0 -.68 .3 6		
+1230	1250	Insert • Vine blast	.5 2.2 2.3 4 2.85 0 47 .37 -.15 -.32 -9-8*q		
+1250	1269	Insert • Vine blast	-1 4.7 8 0 2.24 0 39 -1.6 -2 -.74 12-24*q		
+1269	1282	Bind and recoil	-1 1 6 hx 2 0 42 -.64 .77 -.32 -7	1272–1281 P [grunts]	1272
+1282	1320	Insert • Bind and recoil	-4.11 3.7 3 hx 2.81 0 44 -.31 -.53 -.56 -12+8*q	1295–1321 N Both arms pinned!	
+1320	1356	Saw at the coils	-2 2 3 -5.5 2.18 0 34 -.43 0 -.19 5	1337–1377 N Can the crust cut through in time?	
+1356	1380	Insert • Saw at the coils	-4.26 1.43 1.98 -5.5 1.97 .44 36 .31 .29 -.22 13		
+1380	1391	Vego charges	-4 1 6 vx 2 0 39 -1 0 0 -6		
+1391	1403	Insert • Vego charges	-3.2 .52 4 vx 2.54 0 47 -.82 1 -.85 8+16*q		
+1403	1420	Crust breaks free	-3 1 2 -5.5 1.9 0 39 -.21 .23 0 9		1410
+1420	1425	Insert • Crust breaks free	-2.59 3.39 1.34 -5.5 3.42 0 21 -.51 .09 -.2 -7		
+1425	1438	Raise shield	-5 2 7 -4 2.35 0 37 .87 -.19 -.38 0		
+1438	1446	Insert • Raise shield	-5.1 2.56 4 -4 2.56 0 37 1.7 .6 -2 -11+27*q		
+1446	1458	Punch blocked	-3 1 4 -4 2.78 0 30 -.55 .38 -.41 -10		1448
+1458	1474	Insert • Punch blocked	-4.41 6.51 .7 -4 2.4 0 59 1.5 -.46 .75 12		
+1474	1490	Wind up and slam	-7 .7 7 -4 2.7 0 46 .68 .64 -.61 7		
+1490	1510	Insert • Wind up and slam	-2.5 .64 3.61 -5.5 3.73 0 43 -1 .44 1.8 -14+22*q		
+1510	1520	Knockdown	-5 5 7 -3.62 1.6 0 42 1 -1.7 -.08 -7	1512–1524 V [cries out]	1512
+1520	1553	Insert • Knockdown	-4.78 .47 5.81 -3.5 1.32 0 49 .98 .55 .07 10-7*q		
+1553	1574	Grow two flytraps	-1 5 6 -5 2 0 52 1 .5 -.24 4	1566–1602 N One way out. Straight ahead.	
+1574	1593	Insert • Grow two flytraps	-5 10 .74 -5 1.24 0 52 1 -1.07 .43 -14+26*q		
+1593	1613	Twin jaws open	2 3 0 -5.5 2 0 44 .45 0 .4 -3		
+1613	1623	Insert • Twin jaws open	-2.11 3.28 .87 -5.5 3.45 0 24 -.78 .14 .19 -5		
+1623	1632	Dodge and snap	-4 2 10 -3 2 0 38 1 -.3 0 0		1631
+1632	1643	Insert • Dodge and snap	-4 2.87 5.2 hx 2.47 0 50 2.74 -2 -.42 16-34*q		
+1643	1662	Stomp	-4 1 5 -2.7 1.23 0 38 .55 1 0 -6	1645–1654 V [coughs]	1645
+1662	1680	Land behind Vego	-3 4 10 -2 2 0 41 -.39 -.31 -.76 3	1674–1735 N One hit left. Vego can’t take another.	
+1680	1712	Insert • Land behind Vego	1.31 .49 5 -1 1.73 0 51 -1.64 .95 -.45 -8+6*q		
+1712	1750	Vego rises	1 2.1 5 -2 1.86 0 42 -.51 .24 -.18 -3		
+1750	1765	Pepperoni volley	-3 1 3 1 2.4 0 42 .57 .19 -.34 6		
+1765	1776	Insert • Pepperoni volley	-1.26 6.84 .56 -.86 2 0 60 2 .21 1.24 17-12*q		
+1776	1799	Flower wall intercepts	-5 4 7 -1 2 0 44 .63 .09 -.4 -7		1778
+1799	1834	Insert • Flower wall intercepts	2.8 1.38 3 -1 2.45 0 42 -.13 1.84 .21 -8+13*q		
+1834	1862	Blossoms release poison	1.8 3 2 -1 2.6 0 32 -.21 .08 -.16 4	1859–1900 N The petals open. Poison!	
+1862	1887	Insert • Blossoms release poison	1.87 2.47 -1.64 -.17 2.62 -1.56 42 -.26 .12 .18 -12+9*q		
+1887	1930	Fog spreads	-1 4 7 .57 2 0 39 .42 -.43 -.5 -6		
+1930	1963	Poison blinds Pizza	-.37 3 2 1 3.08 0 42 .16 -.12 .27 8	1933–1950 P [coughs]	1932
+1963	1988	Insert • Poison blinds Pizza	-.16 3 1.96 1 3.05 0 34 .35 .08 -.05 7+5*q		
+1988	2070	Vego walks through	2 2 5 vx 2.37 0 38 -.27 -.2 -.18 -5	1996–2019 V Ha ha ha! / 2030–2062 V It’s over you fool!	
+2070	2171	Threat to the council	.37 3 2.3 vx 3.31 0 33 -.17 0 -.14 2	2072–2162 V Once you succumb to my poison, I’ll eliminate the other heroes.	
+2171	2249	Only one hero	-2 1 6 vx 2.46 0 44 .29 .18 -.48 -6	2176–2316 V Soon I will be the only one, and the people will finally celebrate me as the world’s greatest hero!	
+2249	2324	Demand for glory	.54 3 1.48 vx 3.45 0 35 -.21 -.15 -.13 4		
+2324	2328	Pizza staggers	-.47 2 3 1 2.7 0 41 .18 -.1 -.42 -10		
+2328	2391	Hostages at risk	see intro and fate camera branches	2345–2393 N If he falls, who will save the others?	
+2391	2424	One captive	see intro and fate camera branches		
+2424	2496	Poisoned hero	see intro and fate camera branches	2462–2544 P The only world’s greatest on this rooftop, is my pizza!	
+2496	2556	Defiant retort	-.56 3 1.45 1 3.24 0 41 .16 -.12 -.09 0		
+2556	2584	Spin shield	-1 1 5 .41 2.15 0 48 -.69 .55 .4 8	2561–2634 N The faster that shield spins, the stronger the pull.	
+2584	2616	Insert • Spin shield	.24 6.41 4.81 .21 2.42 0 52 -2 -.55 .71 -13+21*q		
+2616	2647	Strip vegetation from tower	10 10 22 0 -4 -7 51 -3 1 -2 -7	2645–2707 N Even the vines holding the Council tear loose.	
+2647	2688	Council released	-6 4 8 0 2.2 0 43 3.75 -.7 -.61 9-8*q		
+2688	2725	Vortex pulls Vego	-7 3 10 -2 2 0 51 -.77 .27 .79 6		
+2725	2752	Insert • Vortex pulls Vego	-10 2.41 3 vx 4.16 0 51 .74 1.31 .96 -17+18*q		
+2752	2786	Pin Vego to pizza	-12 5 3 -2 4 0 56 .86 .25 -.52 -6	2775–2801 N Now, who’s trapped?	2758
+2786	2828	Insert • Pin Vego to pizza	-7.8 5.42 .69 -2.3 4.29 0 44 .63 -.46 .74 12-7*q		
+2828	2868	Call the special	.06 2.74 2.19 1 3.31 0 42 .21 .26 -.24 4	2837–2860 P Veggie special!	
+2868	2888	Launch	-9 5 17 0 4 0 48 .51 0 2 -5		
+2888	2904	Insert • Launch	-4 .52 9 0 4 0 62 2 .65 -1.96 -14+16*q		2892
+2904	2976	Knockout	-11 25 11 0 10+q*13 0 54 .8 1 -2 8	2906–2928 N K.O.!	2906
+2976	3051	Regret the waste	-4 1 5 1 2.66 0 36 .39 .43 -.37 0	3002–3041 P Such a waste of a good pizza.	
+3051	3120	Aliens punchline	-2 3 1 1 3.46 0 34 -.11 -.22 .21 4	3058–3093 P I hope the aliens like it.	
+3120	3168	Escape Earth	1 3 13 0 3 0 45 -.42 .45 1 0		
+3168	3240	Royal cruiser	3 3 17 0 0 0 43 -1 -.51 -.91 -6	3180–3215 N Later, in deep space...	
+3240	3288	Queen sees the threat	0 3 5 0 3.38 0 34 .43 -.11 -.72 0	3245–3308 N The royal cruiser is directly in its path.	
+3288	3322	Projectile cuts through	-2 2 18 0 0 0 43 .5 -.58 -.88 8		
+3322	3355	Insert • Projectile cuts through	-4 1.32 11 0 .52 0 39 2.54 -.14 -.17 -12+14*q		3348
+3355	3360	Insert • Projectile cuts through	3 4 13 0 0 0 51 1.3 1.3 0 7		
+3360	3420	Hull separates	0 1 14 0 0 0 47 1 .5 1 -8	3400–3507 N The queen is killed. Her daughter is crowned the new ruler of her world.	
+3420	3473	Fallen crown	-2 .35 4 0 .6 0 28 1 .1 -.43 5		
+3473	3569	Daughter crowned	-3 3 7 0 3.35 0 39 1 -.17 -.65 0		
+3569	3660	Scan the pizza	-5 5 8 0 2 0 39 1 0 -.25 4	3576–3711 N Her scientists analyze the projectile that killed her mother, and discover that its source is Earth.	
+3660	3740	Identify Earth	2 3 6 0 2.7 0 38 -.78 -.16 -.25 -4		
+3740	3828	Recover Vego	-3 5 8 0 2 0 43 .77 -.76 -.5 5	3744–3782 N They recover Vego Man.	
+3828	3922	Throne room standoff	-8 4 10 0 2 0 41 1.05 -.33 -.19 -3	3846–3883 N The new queen wants answers.	
+3922	3992	Accusation	0 2 3 3 3.37 0 35 .25 .21 -.42 3	3929–3976 Q Why did you attack the royal family?!	
+3992	4052	Grief	1 3 1 3 3.49 0 36 .35 .07 .05 -3	3995–4027 Q Why did you kill my mother!	
+4052	4100	Gun at the prisoner's head	-4 2 5 -4 1.83 0 49 .32 .07 -.41 4		
+4100	4169	Denial	0 1 1 -3 2.15 0 33 -.38 .29 .22 0	4108–4128 V I didn’t.	
+4169	4272	Smirk and offer	-.4 2 1.2 -3 2.43 0 34 -.084 -.067 -.061 -5	4208–4256 V But I can lead you to who did.	
+4272	4464	Cliffhanger	0 3 6 0 3 0 35 0 0 0 0		

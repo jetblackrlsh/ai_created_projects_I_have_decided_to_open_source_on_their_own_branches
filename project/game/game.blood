@@ -1,0 +1,185 @@
+namespace game
+
+pub struct Play {
+ state:kit.State=.Menu
+ stage:u32=0
+ quick:bool=false
+ ready:bool=false
+ ticks:u32=0
+ phase:u32=0
+ wave:u32=0
+ hp:u32=3
+ points:u32=0
+ bank:u32=0
+ chain:u32=0
+ flash:u32=0
+ hit:u32=0
+ freeze:u32=0
+ slash:u32=0
+ jump:u32=0
+ delay:u32=0
+ z:f32=0.0
+ lane:f32=0.0
+ clear:u32=0
+ good:bool=false
+ perfect:bool=false
+ charge:u32=0
+ boss:u32=3
+}
+fn remaining(n:u32)->u32 {if n<2 {3} else if n==2 {2} else {1}}
+fn reset(mut g:Play) {g=Play {state:.Playing,quick:g.quick,stage:g.stage,points:g.bank,bank:g.bank,boss:remaining(g.stage)}}
+fn total(n:u32)->u32 {if n==0 {9} else if n==1 {7} else if n==2 {8} else if n==3 {11} else {10}}
+fn goal(g:Play)->f32 {
+ let path:[f32;19]=[0.0,-1.0,1.0,0.0,1.0,-1.0,0.0,-1.0,0.0,1.0,0.0,-1.0,1.0,-1.0,0.0,1.0,-1.0,1.0,0.0]
+ path[((g.wave+g.stage*4)%19).to_u64()]*2.62
+}
+fn vault(g:Play)->bool {g.stage==2 || g.stage==3 && g.wave%4==2 || g.stage==4 && g.wave%3==1}
+fn beat(g:Play)->u32 {
+ let times:[u32;5]=[103,99,95,93,92]
+ times[g.stage.to_u64()]-g.wave*2+if g.wave==0 {45u32} else {0u32}
+}
+fn cue(mut s:kit.Sound,k:u32) {s.play(.Own(k),kit.How {loud:0.76})}
+fn fight(mut g:Play,i:kit.Input,mut s:kit.Sound) {
+ let a=beat(g)
+ let leap=vault(g)
+ let aim=goal(g)
+ g.phase+=1
+ let t=g.phase
+ if g.delay>0 {g.delay-=1}
+ if i.pressed(0) || i.pressed(1) || g.delay==0 && (i.holds(0) || i.holds(1)) {
+  g.lane=(g.lane+i.axis(0,1)*2.62).clamp(-2.62,2.62)
+  g.delay=16
+ }
+ g.z+=(g.lane-g.z).clamp(-0.34,0.34)
+ if g.jump>0 {g.jump-=1}
+ if g.slash>0 {g.slash-=1}
+ let dist=(g.z-aim).abs()
+ let aligned=dist<1.08
+ if t==a-38 {cue(mut s,3)}
+ if leap && g.jump==0 && (i.pressed(5) || i.holds(5) && t+20==a) {g.jump=44 ; cue(mut s,2)}
+ if !leap && g.stage==1 && g.slash==0 && (i.pressed(4) || i.holds(4) && t+13>=a && t<=a) {
+  g.slash=27 ; cue(mut s,2)
+ }
+ if !leap && g.stage>=3 && i.holds(4) && t<a {
+  if aligned {
+   g.charge+=1
+   if g.charge%13==1 {s.play(.Own(2),kit.How {loud:0.26})}
+  }
+  g.slash=10
+ }
+ if t==a {
+  let ok=aligned && if g.stage==0 {true} else if leap {g.jump>=6 && g.jump<=39} else if g.stage==1 {g.slash>=4 && g.slash<=25} else {g.charge>=23}
+  let fine=if leap {g.jump>=18 && g.jump<=28} else if g.stage==0 {g.delay==0} else if g.stage==1 {g.slash>=15 && g.slash<=21} else {g.charge>=45}
+  g.good=ok
+  g.perfect=ok && fine
+  if ok {
+   g.chain+=1
+   g.points+=100+25*std.num.min(g.chain,10u32)+if fine {125u32} else {0u32}
+   g.flash=22
+   g.freeze=if leap || g.stage==1 {5u32} else {2u32}
+   cue(mut s,if leap || g.stage==0 {5u32} else {4u32})
+   if g.wave+1==total(g.stage) && (g.stage==1 || g.stage==2) {g.boss-=1}
+  } else {
+   g.hit=22
+   g.chain=0
+   g.hp-=1
+   s.play(.Hit,kit.How {})
+   if g.hp==0 {g.state=.Lost}
+  }
+ }
+ if t>=a+24 {
+  if g.good {g.wave+=1}
+  g.phase=0
+  g.good=false
+  g.slash=0
+  g.charge=0
+  if g.wave==total(g.stage) {
+   g.clear=if g.stage==4 {183u32} else {82u32}
+   g.points+=g.hp*250
+   if g.stage==4 {cue(mut s,11)} else {s.play(.Win,kit.How {loud:0.44})}
+  }
+ }
+}
+fn registered()->kit.About {
+  kit.about("Super Pizza Pie Man • Veggie Special")
+   .model("chef.glb").model("vego.glb").model("pizza.glb").model("jaw.glb").model("bloom.glb").model("thorn.glb")
+   .loop_file("rush","rush.wav").channel("rush",.Music)
+   .loop_file("duel","duel.wav").channel("duel",.Music)
+   .sound_file("slice","wind.wav").sound_file("warn","warn.wav")
+   .sound_file("impact","smack.wav").sound_file("burst","burst.wav")
+   .sound_file("rotor","voice35.wav").channel("rotor",.Dialogue)
+   .sound_file("crust","voice12.wav").channel("crust",.Dialogue)
+   .sound_file("escape","voice37.wav").channel("escape",.Dialogue)
+   .sound_file("poison","voice39.wav").channel("poison",.Dialogue)
+   .sound_file("pull","voice40.wav").channel("pull",.Dialogue)
+   .sound_file("special","voice21.wav").channel("special",.Dialogue)
+   .sound_file("knockout","voice32.wav").channel("knockout",.Dialogue)
+   .action("up",["KeyW","ArrowUp"]).action("down",["KeyS","ArrowDown"])
+   .action("begin",["Enter"]).action("retry",["KeyR"])
+   .action("power",["Space"]).action("dash",["KeyJ","ShiftLeft"])
+   .action("title",["KeyT"]).action("arcade",["KeyA"])
+ }
+impl kit.Game for Play {
+ fn about()->kit.About {registered()}
+ fn meshes(_level:u32)->Vec<kit.Mesh> {[]}
+ fn start(_seed:u64,_level:u32)->Self {Play {}}
+ fn state(g:Self)->kit.State {g.state}
+ fn numbers(g:Self,mut n:kit.Numbers) {
+  n.count("level",g.stage.to_i64()+1)
+  n.count("hp",g.hp.to_i64())
+  n.count("wave",g.wave.to_i64())
+  n.count("score",g.points.to_i64())
+  n.count("chain",g.chain.to_i64())
+  n.count("phase",g.phase.to_i64())
+  n.number("z",g.z)
+  n.count("vego",g.boss.to_i64())
+  n.count("charge",g.charge.to_i64())
+  n.flag("ready",g.ready)
+  n.count("reel",if g.quick {0i64} else if g.state==.Won {6i64} else if g.ready {g.stage.to_i64()+1} else {0i64})
+ }
+ fn step(mut g:Self,i:kit.Input,mut s:kit.Sound) {
+  if i.pressed(6) {g=Play {} ; return}
+  if g.state==.Menu || g.state==.Won {
+   g.ticks+=1
+   if i.pressed(2) || i.pressed(7) {g=Play {quick:i.pressed(7),state:.Playing,ready:true,delay:1}}
+   return
+  }
+  if i.pressed(3) || g.state==.Lost && i.pressed(2) {reset(mut g) ; return}
+  if g.state==.Lost {return}
+  if g.ready {
+   if g.delay>0 {g.delay=0 ; return}
+   if i.pressed(2) {reset(mut g)}
+   return
+  }
+  if g.clear>0 {
+   g.clear-=1
+   if g.stage==4 && g.clear==106 {g.boss=0 ; cue(mut s,12)}
+   if g.clear==0 {
+    if g.stage==4 {g.state=.Won}
+    else {g=Play {state:.Playing,quick:g.quick,ready:true,stage:g.stage+1,boss:g.boss,points:g.points,bank:g.points,delay:1}}
+   }
+   return
+  }
+  s.hold(.Own(if g.stage==0 || g.stage==3 {0u32} else {1u32}),kit.How {loud:0.42})
+  if g.freeze>0 {g.freeze-=1 ; return}
+  g.ticks+=1
+  if g.hit>0 {g.hit-=1}
+  if g.flash>0 {g.flash-=1}
+  if g.ticks==3 {cue(mut s,6+g.stage)}
+  fight(mut g,i,mut s)
+ }
+ fn auto(g:Self)->Option<kit.Moves> {
+  let held:u32=0
+  let a=beat(g)
+  let t=g.phase+1
+  if g.state==.Menu || g.ready && g.delay==0 {held=kit.holding([2])}
+  else if g.clear==0 && g.freeze==0 {
+   let target=goal(g)
+   if t>=10 && (g.lane-target).abs()>0.1 && g.delay==0 {held=kit.holding([if g.lane>target {0u32} else {1u32}])}
+   if vault(g) && t+20==a {held|=kit.holding([5])}
+   if !vault(g) && (g.stage==1 && t+10==a || g.stage>=3 && t<a) {held|=kit.holding([4])}
+  }
+  .Some(kit.Moves {held})
+ }
+ fn draw(g:Self,mut p:kit.Picture) {scene(g,mut p) ; hud(g,mut p.words)}
+}

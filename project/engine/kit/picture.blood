@@ -1,0 +1,618 @@
+/// What one picture shows. A game fills it in `draw`, from nothing, every time; how it is painted isn't its business.
+///
+///     p.camera = g.eye.seen(p.between)
+///     p.sky = kit.rgb(0x87B5D8)
+///     p.box(kit.vec3(0.0, -0.5, 0.0), kit.vec3(20.0, 1.0, 20.0), kit.rgb(0x6B8E4E))
+///     p.ball(g.coin, 0.3, kit.rgb(0xFFCC00))
+///     p.add(kit.Thing { shape: .Own(0), at: g.ship, turn: g.turn, color: kit.rgb(0xC0C8D0) })
+namespace kit
+
+@derive(Copy, Eq, Show)
+pub enum Shape {
+    Box
+    Ball
+    Cylinder
+    /// Seen from above only.
+    Plane
+    /// The game's own, built in code: its number in `meshes`.
+    Own(u32)
+    /// The game's own, from a .glb file: its number in `about`, in the order of `.model(..)`.
+    Model(u32)
+}
+
+/// What a thing is made of. The pattern is worked out from numbers, in metres, so it is as large on a small thing as on a
+/// big one. `color` stays its colour: a grey `Stone`, a brown `Wood`. `Plain` is paint. A `match` over it should have a line
+/// `_ => ..`: later versions bring more names.
+@derive(Copy, Eq, Show)
+pub enum Stuff { Plain, Stone, Brick, Tile, Wood, Metal, Rust, Sand, Earth, Grass, Snow, Cloth, Limestone, Leaves }
+/// Its number for a shader.
+pub fn Stuff.code(s: Stuff) -> u32 {
+    match s { .Plain => 0, .Stone => 1, .Brick => 2, .Tile => 3, .Wood => 4, .Metal => 5, .Rust => 6, .Sand => 7, .Earth => 8, .Grass => 9, .Snow => 10, .Cloth => 11, .Limestone => 12, .Leaves => 13 }
+}
+/// By a name that somebody gave a material, such as `oak_wood.002`. `Plain` if nothing in it tells.
+pub fn Stuff.from_name(name: str) -> Stuff {
+    let low = ""
+    for c in name.chars() { std.text.push_scalar(mut low, if c >= 65 && c <= 90 { c + 32 } else { c }) }
+    // the more special ones first: a rusty metal is rust, a stone tile is a tile
+    for (word, stuff) in [
+        ("rust", Stuff.Rust), ("brick", Stuff.Brick), ("tile", Stuff.Tile), ("wood", Stuff.Wood), ("plank", Stuff.Wood), ("bark", Stuff.Wood), ("timber", Stuff.Wood),
+        ("limestone", Stuff.Limestone), ("sandstone", Stuff.Limestone), ("stone", Stuff.Stone), ("rock", Stuff.Stone), ("marble", Stuff.Stone), ("concrete", Stuff.Stone), ("metal", Stuff.Metal), ("steel", Stuff.Metal), ("iron", Stuff.Metal), ("brass", Stuff.Metal), ("copper", Stuff.Metal),
+        ("sand", Stuff.Sand), ("earth", Stuff.Earth), ("soil", Stuff.Earth), ("dirt", Stuff.Earth), ("grass", Stuff.Grass), ("moss", Stuff.Grass), ("snow", Stuff.Snow), ("cloth", Stuff.Cloth), ("fabric", Stuff.Cloth), ("linen", Stuff.Cloth),
+        // a single leaf is smooth, only many together are this
+        ("leaves", Stuff.Leaves), ("foliage", Stuff.Leaves), ("hedge", Stuff.Leaves), ("shrub", Stuff.Leaves),
+    ] { if low.contains(word) { return stuff } }
+    .Plain
+}
+
+/// Something in the picture.
+@derive(Copy, Eq, Show)
+pub struct Thing {
+    /// The last end of a capsule shares its finish with the two pieces before it.
+    pub capsule_end: bool = false
+    pub shape: Shape
+    /// Its middle.
+    pub at: Vec3
+    /// Its whole size; for an own shape how much it is stretched.
+    pub size: Vec3 = Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+    pub turn: Turn = Turn {}
+    /// What it is painted with. A model is tinted by it.
+    pub color: Color = Color { r: 255, g: 255, b: 255 }
+    /// Light of its own, in its colour: 1 is as bright as white in the sun, from 3 on it spills over what is around it.
+    /// In a model it is for the glowing parts: 0 as they were made, 1 twice as bright, -1 off.
+    pub glow: f32 = 0.0
+    /// 0 a mirror, 1 chalk. A model brings its own, and `metal` too.
+    pub rough: f32 = 0.6
+    /// 1 for bare metal, 0 for everything else.
+    pub metal: f32 = 0.0
+    /// What it is made of. A model says that by the names of its materials.
+    pub stuff: Stuff = Stuff.Plain
+    /// For `Limestone` that has stood outside for long: rain streaks, lichen, dirt in its corners, moss on what looks up.
+    pub old: bool = false
+    /// For `Leaves` that are leaves one by one (leaves.blood) and not a pattern on a body: the sun shines through them.
+    pub thin: bool = false
+    /// Equal things have the same spots in the same place. Another number for each, such as its place in the game's own list,
+    /// and each shows another part of the picture. Keep it as long as the thing is there.
+    pub seed: u32 = 0
+    /// How many metres its loosest corner goes in the strongest wind of the picture, for shapes that say how each corner moves: `kit.tuft`,
+    /// `Mesh.blown`, or a model without pictures with its marks (README.md, "Wind"). 0.1 for grass, 0.5 for a tree.
+    pub sway: f32 = 0.0
+    /// Whether it throws a shadow. Not for flames, or for rocks far out in space.
+    pub casts: bool = true
+    /// Whether the shadows of others fall on it. Not for clouds, mist or smoke made as shapes: sharp shadows make snow of them.
+    pub shaded: bool = true
+    /// Open a view through this thing where it stands in front of Picture.see. Its shadow stays whole.
+    pub opens: bool = false
+    /// Whether its glow lights what is near it. false: it still glows and spills over, and takes none of the lamps that a picture
+    /// has, so a wall of glowing panels leaves them to the lamps that matter.
+    pub lights: bool = true
+}
+
+/// A coloured light that reaches so many metres.
+@derive(Copy, Eq, Show)
+pub struct Lamp {
+    pub at: Vec3
+    pub color: Color
+    pub reach: f32 = 6.0
+    pub bright: f32 = 1.0
+    /// Whether things stand in its light and throw shadows. Two such lamps at most on the low level, eight on the medium one, twelve on
+    /// high; more of them light without shadows. One that stands still among things that stand still costs little.
+    pub casts: bool = false
+    /// What is nearer to it than this, in metres, throws no shadow from it: its own flame, glass and handle.
+    pub clear: f32 = 0.15
+    /// It is never left out for what only glows: a warning light, a beacon, the lamp over the goal. Of more such lamps than a level
+    /// has room for, those that count most for what the camera sees are kept. A lamp that `casts` is one of them too.
+    pub priority: bool = false
+}
+
+/// A floor with water on it: what lies at this height and looks up mirrors all that stands on it, sharply in puddles and softly on damp
+/// stone. One flat floor in a picture. It paints what is on it a second time at half the size, so it isn't free.
+@derive(Copy, Eq, Show)
+pub struct Wet {
+    /// How high the floor lies, metres.
+    pub level: f32 = 0.0
+    /// 0 dry, 0.3 damp with a few puddles, 1 all under water.
+    pub much: f32 = 0.4
+}
+
+/// Dust in the air that shows where the sun's or the moon's light goes: a beam below a hole in the roof, stripes between columns. Things
+/// that throw a shadow cut it. Lamps don't show in it.
+@derive(Copy, Eq, Show)
+pub struct Beams {
+    /// How dusty: 0 clear, 0.1 a clean hall, 0.4 thick.
+    pub much: f32 = 0.15
+    /// So far from the eye they are looked for, metres. As short as it may be, for the looks are spread over it.
+    pub reach: f32 = 30.0
+}
+
+/// What smooth metal and glass mirror: a picture of all round from `.reflection(..)` in `about`, in place of the sky and the ground.
+/// For inside, where they would mirror a sky that isn't there.
+@derive(Copy, Eq, Show)
+pub struct Reflect {
+    /// Its number, in the order of `.reflection(..)`.
+    pub map: u32 = 0
+    /// 1 only the picture, 0 only the sky; between, some of both.
+    pub mix: f32 = 1.0
+    /// 2 is twice as bright. A photo's white is as bright as a white wall in the sun.
+    pub bright: f32 = 1.0
+    /// Turns it round, radians: positive to the left, as a yaw.
+    pub yaw: f32 = 0.0
+}
+
+/// Water without an end, up to the horizon. What stands in it gets a shore.
+@derive(Copy, Eq, Show)
+pub struct Sea {
+    /// How high it stands, metres.
+    pub level: f32 = 0.0
+    /// Its colour where it is deep.
+    pub color: Color = Color { r: 18, g: 92, b: 112 }
+    /// 0 a mirror, 1 a fresh wind.
+    pub waves: f32 = 0.4
+    /// So many metres down one sees the ground.
+    pub clear: f32 = 2.0
+    /// How much shore foam: 0 none (for a brook or pond), 1 normal sea foam, up to 2 heavy surf.
+    pub foam: f32 = 1.0
+}
+
+/// Something that a figure holds, in the hand or on the head.
+pub struct Held {
+    /// Who holds it, as it stands in the picture.
+    pub by: Actor
+    pub joint: str
+    /// `at` in metres from the joint. Its axes are the figure's own: ahead is -z, its right +x, up +y. When held they turn with the joint from how it is at rest.
+    pub thing: Thing
+    /// It hangs down from the joint and doesn't turn with it.
+    pub hangs: bool = false
+}
+
+/// A lamp that goes with a figure's joint. Its place is by the figure's axes, upright, as for what hangs. With `hangs: false` it turns with
+/// the joint, as what is held: a lamp on a gun.
+pub struct Borne { pub by: Actor, pub joint: str, pub lamp: Lamp, pub hangs: bool = true }
+
+/// A spark, a flash or smoke that goes with a figure's joint: the flash at a barrel's end. Its `at` and `tail` are in metres from the joint, by
+/// the axes of `p.held`, and turn with it. `hangs`: by those of `p.hangs`, upright.
+pub struct SpriteOn { pub by: Actor, pub joint: str, pub sprite: Sprite, pub hangs: bool = false }
+
+/// One end of a line: a place in the world, or with `by` a place by a figure's joint, in metres from it by the axes of `p.held`.
+/// `kit.End { at }` or `kit.at_joint(g.man, "hand.R", kit.vec3(0.0, 0.0, -0.6))`.
+pub struct End {
+    pub at: Vec3
+    pub by: Option<Actor> = .None
+    pub joint: str = ""
+    /// By the axes of `p.hangs`, upright.
+    pub hangs: bool = false
+}
+/// A place by a figure's joint that turns with it.
+pub fn at_joint(by: Actor, joint: str, at: Vec3) -> End { End { at, by: .Some(by.clone()), joint: joint.clone() } }
+
+/// A straight line of light between two ends, as thick as `width` metres: a tracer, a laser, a tether.
+pub struct Line {
+    pub from: End
+    pub to: End
+    pub width: f32 = 0.02
+    pub color: Color = Color { r: 255, g: 255, b: 255 }
+    /// 1 is as bright as white in the sun, from 3 on it spills over.
+    pub bright: f32 = 1.0
+    /// 1 there, 0 gone.
+    pub fade: f32 = 1.0
+}
+
+/// Depth-tested text in 3D space: a cockpit readout, a wall gauge or a door label.
+/// At rest (`Turn {}`) it stands upright facing `+z` (towards a camera looking ahead along `-z`), with right along `+x` and up along `+y`.
+pub struct Sign {
+    /// Its middle in the world, metres.
+    pub at: Vec3
+    pub turn: Turn = Turn {}
+    /// Whole width and height of the surface, metres.
+    pub wide: f32 = 0.6
+    pub high: f32 = 0.2
+    /// Height of one line of letters, metres. 0 fits the text inside `wide` and `high`.
+    pub size: f32 = 0.0
+    pub color: Color = Color { r: 230, g: 245, b: 255 }
+    /// Optional solid panel behind the letters. It isn't lit by the room's light, so a pale one shines in a dark hall.
+    pub back: Option<Color> = .None
+    /// Light of its own: 1 is as bright as white in the sun, from 3 on it spills over.
+    pub glow: f32 = 1.2
+    /// Printable ASCII (32..126), newlines (`\n`) and `°` (degree); any other character shows as `?`.
+    pub text: str = ""
+}
+
+/// Screen-space words anchored to a point in the world: `p.label(chest.plus(kit.UP), 3.0, gold, "Old Mask")`.
+/// Placed by the engine on a dark ground that fits, nearest first, stacked without overlap, at most ten, none behind the camera.
+pub struct Label {
+    pub at: Vec3
+    pub size: f32 = 3.0
+    pub color: Color = Color { r: 255, g: 255, b: 255 }
+    pub text: str = ""
+}
+
+/// Keep a place in sight through things marked with opens.
+@derive(Copy, Eq, Show)
+pub struct See {
+    /// A point in the world, usually at chest height.
+    pub at: Vec3
+    /// Metres across at that distance, including the soft rim.
+    pub wide: f32 = 2.8
+}
+
+pub struct Picture {
+    pub see: Option<See> = .None
+    pub camera: Camera = Camera { at: Vec3 { x: 0.0, y: 5.0, z: 10.0 } }
+    /// How far the screen is from the last step but one (0) to the last (1). 1 in every tool.
+    pub between: f32 = 1.0
+    /// The player wants less motion, on the page or in their whole system: leave out what shakes, sways or jerks the camera. `kit.Impact` does
+    /// so by itself. Only `draw` can know it, so it never changes the game. false in every tool.
+    pub calm: bool = false
+    /// Where the light comes from, and its colour.
+    pub sun: Vec3 = Vec3 { x: 0.4, y: 0.8, z: 0.45 }
+    pub sun_color: Color = Color { r: 255, g: 238, b: 210 }
+    /// Straight up, and at the horizon. Both also light everything a little.
+    pub sky: Color = Color { r: 48, g: 108, b: 188 }
+    pub horizon: Color = Color { r: 184, g: 210, b: 226 }
+    /// How much of the light comes from everywhere, 0 to 1. Little in space, more on a cloudy day.
+    pub shade: f32 = 0.45
+    /// How many stars, 0 none to 1 many.
+    pub stars: f32 = 0.0
+    /// Water all round: `p.sea = .Some(kit.Sea { level: -1.0 })`.
+    pub sea: Option<Sea> = .None
+    /// A wet floor that mirrors: `p.wet = .Some(kit.Wet { level: 0.0, much: 0.4 })`.
+    pub wet: Option<Wet> = .None
+    /// Beams of sunlight or moonlight in the air: `p.beams = .Some(kit.Beams { much: 0.15 })`.
+    pub beams: Option<Beams> = .None
+    /// What mirrors show inside: `p.reflect = .Some(kit.Reflect { map: 0 })`. Without it they show the sky.
+    pub reflect: Option<Reflect> = .None
+    /// How much of the sky clouds cover, 0 to 1. Where there are stars there are none.
+    pub clouds: f32 = 0.35
+    /// Coloured fog between the stars, 0 to 1.
+    pub nebula: f32 = 0.0
+    pub nebula_color: Color = Color { r: 120, g: 70, b: 190 }
+    /// Of the whole picture: 2 is twice as bright.
+    pub exposure: f32 = 1.0
+    /// How far bright things spill over what is around them. 0 not at all.
+    pub bloom: f32 = 1.0
+    /// Darker darks and fuller colours, as in a film: 0 none of it, 1 all. Shade gets darker and bluer with it, dark skin and dark
+    /// wood nearly black: so raise `shade` by about 0.1 and take a less blue `sky`.
+    pub vivid: f32 = 0.0
+    /// Seconds of the game. The picture's own movements, such as sparks and clouds, go by it.
+    pub time: f32 = 0.0
+    /// So far one sees before everything has faded into the horizon, metres. Half as far, half the colour is left.
+    /// 0: for ever.
+    pub haze: f32 = 0.0
+    /// Mist that lies low, thick at `mist_level` and thinner with every metre above it. 0: none, 1: at its level one sees about 10 m.
+    pub mist: f32 = 0.0
+    pub mist_level: f32 = 0.0
+    /// So many metres higher about a third of it is left.
+    pub mist_high: f32 = 2.0
+    /// The engine's own pictures of limestone and leaves lie on what is made of these. false: they are worked out from numbers, as
+    /// all other stuffs are, for a game that looks better so.
+    pub pictured: bool = true
+    /// Moves everything that has `sway`, and its shadow.
+    pub wind: Wind = Wind {}
+    pub things: Vec<Thing>
+    /// Figures, what they hold, and the light that they carry.
+    pub actors: Vec<Actor>
+    pub held: Vec<Held>
+    pub borne: Vec<Borne>
+    /// Sprites and lines that go with figures' joints. Only the picture knows where a joint is.
+    pub sprites_on: Vec<SpriteOn> = []
+    pub sweeps: Vec<Sweep> = []
+    pub lines: Vec<Line> = []
+    pub lamps: Vec<Lamp>
+    pub sprites: Vec<Sprite>
+    /// Depth-tested 3D text panels in the world.
+    pub signs: Vec<Sign> = []
+    /// Screen-space labels over points in the world, placed into `words` by the stage.
+    pub labels: Vec<Label> = []
+    /// Optional invisible collision solids to visualize in `orc see --debug solids` and `--inspect`. Ignored in normal rendering.
+    pub debug_solids: Vec<Solid> = []
+    pub words: Words
+}
+
+pub fn Picture.new() -> Picture { Picture { things: [], actors: [], held: [], borne: [], lamps: [], sprites: [], words: Words.new() } }
+/// The sixteen that count most for what the camera sees are used, twelve on the medium level and four on low. One that may never be
+/// left out: `p.lamps.push(kit.Lamp { at, color, reach, bright, priority: true })`.
+pub fn Picture.lamp(mut p: Picture, at: Vec3, color: Color, reach: f32, bright: f32) { p.lamps.push(Lamp { at, color, reach, bright }) }
+
+pub fn Picture.add(mut p: Picture, thing: Thing) { p.things.push(thing) }
+/// A figure, as it is between the last two steps. Its file has to be in the game's `figures`.
+pub fn Picture.actor(mut p: Picture, a: Actor) { p.actors.push(a.clone()) }
+/// Something in a figure's hand: `p.held(g.fox, "hand.R", kit.Thing { shape: .Model(0), at: kit.vec3(0.0, -0.1, 0.0) })`. Its `at` is in metres from
+/// the joint, its size its own, whatever units the figure's file has. It shows only once the figure's file is there.
+/// It turns as the hand does: for a sword or a hat. A lantern or a bucket hangs: `p.hangs`.
+pub fn Picture.held(mut p: Picture, by: Actor, joint: str, thing: Thing) { p.held.push(Held { by: by.clone(), joint: joint.clone(), thing }) }
+/// The same for a lantern or a bucket: it stays upright below the hand, however the arm swings, and turns only as the figure does. `p.held` is for a sword or a hat.
+pub fn Picture.hangs(mut p: Picture, by: Actor, joint: str, thing: Thing) { p.held.push(Held { by: by.clone(), joint: joint.clone(), thing, hangs: true }) }
+/// The light of a lantern in a hand, which only the picture knows the place of: `p.lamp_on(g.man, "hand.L", kit.Lamp { at: kit.vec3(0.0, -0.2, 0.0),
+/// color: kit.rgb(0xFFB040), reach: 6.0, bright: 1.0 })`. Its `at` is by the axes of `p.hangs`: 0.2 m further out from the body than the lantern, or the outer side of the arm stays dark.
+pub fn Picture.lamp_on(mut p: Picture, by: Actor, joint: str, lamp: Lamp) { p.borne.push(Borne { by: by.clone(), joint: joint.clone(), lamp }) }
+/// The same for a lamp that turns with the joint, as what `p.held` holds: a light on a gun points where the barrel does.
+pub fn Picture.lamp_held(mut p: Picture, by: Actor, joint: str, lamp: Lamp) { p.borne.push(Borne { by: by.clone(), joint: joint.clone(), lamp, hangs: false }) }
+/// A spark, flash or smoke at a joint, which turns with it: `p.sprite_on(g.man, "hand.R", kit.Sprite { look: .Spark, at: kit.vec3(0.0, 0.05, -0.6),
+/// tail: kit.vec3(0.0, 0.05, -0.45), size: 0.15, color: kit.rgb(0xFFD080), bright: 6.0 })` is a muzzle flash 60 cm ahead of the hand. Its `at` and `tail`
+/// are by the axes of `p.held`. It shows only once the figure's file is there.
+pub fn Picture.sprite_on(mut p: Picture, by: Actor, joint: str, sprite: Sprite) { p.sprites_on.push(SpriteOn { by: by.clone(), joint: joint.clone(), sprite }) }
+/// A line of light from a joint to a place in the world, a tracer or a laser: `p.line_on(g.man, "hand.R", kit.vec3(0.0, 0.05, -0.6), g.hit, 0.02,
+/// kit.rgb(0xFF3020), 4.0)`. It begins at the barrel however the arm swings; where it ends is the game's business, as for every shot.
+pub fn Picture.line_on(mut p: Picture, by: Actor, joint: str, at: Vec3, to: Vec3, width: f32, color: Color, bright: f32) {
+    p.lines.push(Line { from: at_joint(by, joint, at), to: End { at: to }, width, color, bright })
+}
+/// A line of light between two ends, each in the world or at a joint: `p.tether(kit.at_joint(g.man, "hand.L", kit.Vec3 {}), kit.End { at: g.pod }, 0.03,
+/// kit.rgb(0x80E0FF), 2.0)`.
+pub fn Picture.tether(mut p: Picture, from: End, to: End, width: f32, color: Color, bright: f32) { p.lines.push(Line { from: from.clone(), to: to.clone(), width, color, bright }) }
+/// The line as a spark drawn out between its two ends, once they are places in the world.
+pub fn Line.sprite(l: Line, from: Vec3, to: Vec3) -> Sprite { Sprite { look: .Spark, at: to, tail: from, size: l.width, color: l.color, bright: l.bright, fade: l.fade } }
+/// A depth-tested text surface in 3D space: `p.sign(kit.Sign { at, wide: 0.6, high: 0.2, text: "101.3 kPa" })`.
+pub fn Picture.sign(mut p: Picture, s: Sign) { p.signs.push(s.clone()) }
+/// An invisible collision solid to visualize in `orc see --debug solids` and `--inspect`. Ignored in normal rendering.
+pub fn Picture.debug_solid(mut p: Picture, s: Solid) { p.debug_solids.push(s) }
+/// Several invisible collision solids to visualize in `orc see --debug solids` and `--inspect`.
+pub fn Picture.debug_solids(mut p: Picture, list: [Solid]) { for s in list { p.debug_solids.push(s) } }
+
+/// Words over a place in the world, on a dark ground that fits, never covering each other:
+/// `p.label(chest.plus(kit.UP), 3.0, kit.rgb(0xE8C87A), "Old Mask")`.
+/// Nearest first, moved up to avoid overlap, at most ten, none behind the camera.
+pub fn Picture.label(mut p: Picture, at: Vec3, size: f32, color: Color, text: str) {
+    p.labels.push(Label { at, size, color, text: text.clone() })
+}
+
+priv const MAX_LABELS: u64 = 10
+@derive(Copy)
+priv struct ShownLabel { band: i64, order: u64, cx: f32, cy: f32, size: f32, wide: f32, high: f32 }
+
+/// Projects queued world-space labels into `p.words` for a frame of `aspect` (`width / height`).
+/// Nearest labels win (quantized to 0.5 m depth bands with call-order tie-breaking so tiny camera moves don't flip order),
+/// at most 10 are kept during the scan, behind-camera or off-screen labels are dropped, overlapping boxes are shifted up
+/// (or down at the top edge), and any label that cannot fit inside the viewport is skipped.
+pub fn Picture.place_labels(mut p: Picture, aspect: f32) {
+    if p.labels.is_empty() { return }
+    let aspect = if aspect.is_finite() && aspect > 0.0 { aspect } else { 16.0 / 9.0 }
+    let half_w = if aspect >= 1.0 { 50.0 * aspect } else { 50.0 }
+    let half_h = if aspect >= 1.0 { 50.0 } else { 50.0 / aspect }
+    let cam = p.camera.placed(aspect)
+    // Keep only the top MAX_LABELS candidates during the scan so string data isn't copied or sorted for all labels.
+    let top: Vec<ShownLabel> = []
+    for i in 0..p.labels.len() {
+        let l = p.labels[i]
+        if l.text.is_empty() || !l.at.is_finite() || !l.size.is_finite() || l.size <= 0.0 { continue }
+        let .Some((nx, ny)) = p.camera.shows(l.at, aspect) else { continue }
+        if !nx.is_finite() || !ny.is_finite() || nx.abs() > 1.0 || ny.abs() > 1.0 { continue }
+        let far = l.at.minus(cam.at).dot(cam.ahead)
+        if !far.is_finite() || far < cam.near { continue }
+        // 0.5 m depth bands centered on multiples of 0.5 m, with call-order tie-break so hair-small camera motion keeps order stable
+        let band = (far * 2.0 + 0.5).floor().to_i64()
+        if top.len() == MAX_LABELS {
+            let last = top[MAX_LABELS - 1]
+            if band > last.band || (band == last.band && i >= last.order) { continue }
+        }
+        let size = l.size.max(0.5)
+        let high = size * 1.45
+        if high > half_h * 2.0 - 2.0 { continue }
+        let text_w = match p.words.width(size, l.text) {
+            .Some(w) => w
+            .None => {
+                let chars = 0.0f32
+                for _ in l.text.chars() { chars += 1.0 }
+                size * 0.56 * chars
+            }
+        }
+        let pad_x = (size * 0.75).max(1.4)
+        let wide = text_w + pad_x * 2.0
+        if wide > half_w * 2.0 - 2.0 { continue }
+        let cand = ShownLabel { band, order: i, cx: nx * half_w, cy: -ny * half_h, size, wide, high }
+        if top.len() < MAX_LABELS { top.push(cand) } else { top[MAX_LABELS - 1] = cand }
+        let j = top.len() - 1
+        while j > 0 && (top[j - 1].band > cand.band || (top[j - 1].band == cand.band && top[j - 1].order > cand.order)) {
+            top[j] = top[j - 1]
+            j -= 1
+        }
+        top[j] = cand
+    }
+    let taken: Vec<(f32, f32, f32, f32)> = []
+    for s in top {
+        let l = p.labels[s.order]
+        let (wide, high) = (s.wide, s.high)
+        let round = (high * 0.2).min(1.0)
+        let max_x = (half_w - wide * 0.5 - 1.0).max(0.0)
+        let max_y = (half_h - high * 0.5 - 1.0).max(0.0)
+        let cx = s.cx.clamp(-max_x, max_x)
+        let base_y = s.cy.clamp(-max_y, max_y)
+        let up_y = base_y
+        for _ in 0..12u32 {
+            let moved = false
+            for (tx, ty, tw, th) in taken {
+                if (tx - cx).abs() < (tw + wide) * 0.5 + 0.6 && (ty - up_y).abs() < (th + high) * 0.5 + 0.5 {
+                    up_y = ty - (th + high) * 0.5 - 0.6
+                    moved = true
+                }
+            }
+            if !moved { break }
+        }
+        let cy = up_y
+        if up_y < -max_y {
+            let down_y = base_y
+            for _ in 0..12u32 {
+                let moved = false
+                for (tx, ty, tw, th) in taken {
+                    if (tx - cx).abs() < (tw + wide) * 0.5 + 0.6 && (ty - down_y).abs() < (th + high) * 0.5 + 0.5 {
+                        down_y = ty + (th + high) * 0.5 + 0.6
+                        moved = true
+                    }
+                }
+                if !moved { break }
+            }
+            if down_y <= max_y { cy = down_y } else { continue }
+        }
+        taken.push((cx, cy, wide, high))
+        p.words.box(.Middle, cx, cy, wide, high, round, rgb(0x0E1014).faded(0.84))
+        p.words.text(.Middle, cx, cy, s.size, l.color, l.text)
+    }
+    p.labels.clear()
+}
+/// What the last thing is made of: `p.solid(wall, kit.rgb(0x9A8F80)) ; p.of(.Stone)`. Metal is shiny too.
+pub fn Picture.of(mut p: Picture, stuff: Stuff) {
+    if p.things.is_empty() { return }
+    let last = p.things.len() - 1
+    let first = if p.things[last].capsule_end && last >= 2 { last - 2 } else { last }
+    for i in first..=last {
+        p.things[i].stuff = stuff
+        if stuff == .Metal || stuff == .Rust { p.things[i].metal = 1.0 ; p.things[i].rough = 0.38 }
+    }
+}
+/// The last thing has stood outside for long: `p.solid(wall, kit.rgb(0xC8BCA2)) ; p.of(.Limestone) ; p.old()`.
+pub fn Picture.old(mut p: Picture) {
+    if p.things.is_empty() { return }
+    let last = p.things.len() - 1
+    let first = if p.things[last].capsule_end && last >= 2 { last - 2 } else { last }
+    for i in first..=last { p.things[i].old = true }
+}
+pub fn Picture.box(mut p: Picture, middle: Vec3, size: Vec3, color: Color) { p.add(Thing { shape: .Box, at: middle, size, color }) }
+pub fn Picture.ball(mut p: Picture, middle: Vec3, radius: f32, color: Color) {
+    p.add(Thing { shape: .Ball, at: middle, size: vec3(radius * 2.0, radius * 2.0, radius * 2.0), color })
+}
+pub fn Picture.cylinder(mut p: Picture, middle: Vec3, radius: f32, height: f32, color: Color) {
+    p.add(Thing { shape: .Cylinder, at: middle, size: vec3(radius * 2.0, height, radius * 2.0), color })
+}
+/// Flat ground, `wide` (x) by `deep` (z).
+pub fn Picture.plane(mut p: Picture, middle: Vec3, wide: f32, deep: f32, color: Color) {
+    p.add(Thing { shape: .Plane, at: middle, size: vec3(wide, 1.0, deep), color })
+}
+/// A solid as it is for collisions: what one sees is what one bumps into.
+pub fn Picture.solid(mut p: Picture, s: Solid, color: Color) {
+    let (shape, size) = match s.form {
+        .Ball { radius } => (Shape.Ball, vec3(radius * 2.0, radius * 2.0, radius * 2.0))
+        .Block { half } => (Shape.Box, half.times(2.0))
+        .Capsule { radius, half } => {
+            if half == 0.0 { p.ball(s.middle, radius, color) ; return }
+            let axis = shows(s, UP).times(half)
+            let turn = solid_turn(s.turn).then(turn_about(UP, s.yaw))
+            p.add(Thing { shape: .Cylinder, at: s.middle, size: vec3(radius * 2.0, half * 2.0, radius * 2.0), turn, color })
+            p.ball(s.middle.minus(axis), radius, color)
+            p.add(Thing { shape: .Ball, at: s.middle.plus(axis), size: vec3(radius, radius, radius).times(2.0), color, capsule_end: true })
+            return
+        }
+        .Cylinder { radius, half } => (Shape.Cylinder, vec3(radius * 2.0, half * 2.0, radius * 2.0))
+    }
+    let yaw = turn_about(UP, s.yaw)
+    p.add(Thing { shape, at: s.middle, size, turn: if upright(s) { yaw } else { solid_turn(s.turn).then(yaw) }, color })
+}
+
+priv fn label_boxes(lines: str) -> Vec<(f32, f32, f32, f32)> {
+    let out: Vec<(f32, f32, f32, f32)> = []
+    for line in lines.split("\n") {
+        if !line.starts_with("box c ") { continue }
+        let parts = line.split(" ")
+        if parts.len() >= 6 {
+            let x = std.num.parse_f64(parts[2]) ?? 0.0
+            let y = std.num.parse_f64(parts[3]) ?? 0.0
+            let w = std.num.parse_f64(parts[4]) ?? 0.0
+            let h = std.num.parse_f64(parts[5]) ?? 0.0
+            out.push((x.to_f32(), y.to_f32(), w.to_f32(), h.to_f32()))
+        }
+    }
+    out
+}
+
+priv fn label_texts(lines: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in lines.split("\n") {
+        if !line.starts_with("text c ") { continue }
+        let parts = line.split(" ")
+        if parts.len() >= 7 {
+            let rest = ""
+            for k in 6..parts.len() {
+                if k > 6 { rest.push(" ") }
+                rest.push(parts[k])
+            }
+            out.push(rest)
+        }
+    }
+    out
+}
+
+test "30 labels in one place cap at 10 and never overlap" {
+    let p = Picture.new()
+    p.camera = camera(vec3(0.0, 0.0, 5.0), Vec3 {}, 50.0)
+    for k in 0..30u32 { p.label(Vec3 {}, 3.0, rgb(0xE8C87A), "Item $k") }
+    p.place_labels(16.0 / 9.0)
+    assert p.labels.is_empty()
+    let boxes = label_boxes(p.words.lines())
+    let texts = label_texts(p.words.lines())
+    assert boxes.len() == 10 && texts.len() == 10
+    assert texts[0] == "Item 0" && texts[9] == "Item 9"
+    // Every pair of placed boxes is separated without overlap
+    for i in 0..boxes.len() {
+        for j in (i + 1)..boxes.len() {
+            let (ax, ay, aw, ah) = boxes[i]
+            let (bx, by, bw, bh) = boxes[j]
+            let sep_x = (ax - bx).abs() >= (aw + bw) * 0.5
+            let sep_y = (ay - by).abs() >= (ah + bh) * 0.5
+            assert sep_x || sep_y
+        }
+    }
+    // Subsequent labels stack upward (more negative Y in .Middle)
+    assert boxes[1].1 < boxes[0].1 && boxes[9].1 < boxes[1].1
+    // Idempotent when called again
+    let before = p.words.lines().to_owned()
+    p.place_labels(16.0 / 9.0)
+    assert p.words.lines() == before
+}
+
+test "labels drop behind-camera and off-screen points, order nearest first, and keep order on a hair camera move" {
+    let p = Picture.new()
+    p.camera = camera(vec3(0.0, 0.0, 0.0), vec3(0.0, 0.0, -5.0), 50.0)
+    p.label(vec3(0.0, 0.0, 2.0), 3.0, rgb(0xFFFFFF), "Behind")
+    p.label(vec3(0.0, 0.0, -0.05), 3.0, rgb(0xFFFFFF), "TooClose")
+    p.label(vec3(30.0, 0.0, -5.0), 3.0, rgb(0xFFFFFF), "OffRight")
+    p.label(vec3(0.0, 0.0, -9.0), 3.0, rgb(0xFFFFFF), "Far")
+    p.label(vec3(0.0, 0.0, -3.0), 3.0, rgb(0xFFFFFF), "Near")
+    p.label(vec3(0.0, 0.0, -5.0), 3.0, rgb(0xFFFFFF), "")
+    p.label(vec3(0.0, 0.0, -5.0), 0.0, rgb(0xFFFFFF), "ZeroSize")
+    p.place_labels(16.0 / 9.0)
+    let texts = label_texts(p.words.lines())
+    assert texts == ["Near", "Far"]
+    let boxes = label_boxes(p.words.lines())
+    // Near gets the anchor, Far is pushed above it
+    assert boxes[1].1 < boxes[0].1
+
+    // Hair-move stability: labels at the same depth keep call order across slight camera shifts and turns
+    let order_at: fn(Vec3, Vec3) -> Vec<str> = { eye, to =>
+        let q = Picture.new()
+        q.camera = camera(eye, to, 50.0)
+        q.label(vec3(-0.3, 0.0, -5.0), 3.0, rgb(0xFFFFFF), "Alpha")
+        q.label(vec3(0.0, 0.0, -5.0), 3.0, rgb(0xFFFFFF), "Beta")
+        q.label(vec3(0.3, 0.0, -5.0), 3.0, rgb(0xFFFFFF), "Gamma")
+        q.place_labels(16.0 / 9.0)
+        label_texts(q.words.lines())
+    }
+    let base = order_at(Vec3 {}, vec3(0.0, 0.0, -5.0))
+    assert base == ["Alpha", "Beta", "Gamma"]
+    assert order_at(vec3(0.01, 0.005, 0.005), vec3(0.02, 0.0, -5.0)) == base
+    assert order_at(vec3(-0.01, -0.005, -0.005), vec3(-0.02, 0.0, -5.0)) == base
+}
+
+test "labels skip entries larger than the viewport or overflowing both up and down in portrait" {
+    let aspect = 9.0 / 16.0
+    let half_w = 50.0f32
+    let half_h = 50.0 / aspect
+    let p = Picture.new()
+    p.camera = camera(vec3(0.0, 0.0, 5.0), Vec3 {}, 50.0)
+    // 10 large size-12 labels anchored near the top edge in portrait (height ~17.4 each; 10*18 = 180 > 2*half_h = 177.8)
+    for k in 0..10u32 { p.label(vec3(0.0, 2.1, 0.0), 12.0, rgb(0xFFFFFF), "T$k") }
+    // One label wider than the portrait viewport, and one taller than the viewport
+    p.label(vec3(0.0, 0.0, 1.0), 12.0, rgb(0xFFFFFF), "MuchTooWideLabelTextForPortraitViewport")
+    p.label(vec3(0.0, 0.0, 1.0), 150.0, rgb(0xFFFFFF), "Huge")
+    p.place_labels(aspect)
+    let boxes = label_boxes(p.words.lines())
+    let texts = label_texts(p.words.lines())
+    assert boxes.len() > 0 && boxes.len() < 10
+    for t in texts { assert t != "MuchTooWideLabelTextForPortraitViewport" && t != "Huge" }
+    // Every kept box stays inside the portrait viewport and never overlaps another
+    for i in 0..boxes.len() {
+        let (ax, ay, aw, ah) = boxes[i]
+        assert ax - aw * 0.5 >= -half_w && ax + aw * 0.5 <= half_w
+        assert ay - ah * 0.5 >= -half_h && ay + ah * 0.5 <= half_h
+        for j in (i + 1)..boxes.len() {
+            let (bx, by, bw, bh) = boxes[j]
+            assert (ax - bx).abs() >= (aw + bw) * 0.5 || (ay - by).abs() >= (ah + bh) * 0.5
+        }
+    }
+}

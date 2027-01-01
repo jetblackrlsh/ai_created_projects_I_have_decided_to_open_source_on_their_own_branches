@@ -1,0 +1,9 @@
+seed 1
+level medium
+hold begin 1
+wait 1
+hold begin 1
+wait 540
+expect state = lost
+expect hp = 0
+expect wave = 1

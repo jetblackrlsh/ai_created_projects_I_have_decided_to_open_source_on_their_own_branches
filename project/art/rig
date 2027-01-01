@@ -1,0 +1,208 @@
+priv fn ink()->bloodshot.Material3D {coat(.009,.006,.026)}
+priv fn ice()->bloodshot.Material3D {glow(.025,2.25,6)}
+priv fn acid()->bloodshot.Material3D {glow(.19,4,.038)}
+priv fn ruby()->bloodshot.Material3D {coat(.76,.012,.049)}
+priv fn gold()->bloodshot.Material3D {shine(.99,.43,.026)}
+priv fn white()->bloodshot.Material3D {coat(.97,.94,.81)}
+priv fn joint(a:bloodshot.V3,b:bloodshot.V3,pole:bloodshot.V3,l:f32)->bloodshot.V3 {
+ let v=b.sub(a).unit()
+ a.lerp(b,.5).add(v.cross(pole).cross(v).unit().mul(std.f32.sqrt(std.f32.max(.001,l*l-a.distance_sq(b)*.25))))
+}
+priv fn leaf()->bloodshot.Material3D {coat(.045,.36,.038)}
+priv fn pie(c:Cast,mut s:bloodshot.Scene3D,h:bloodshot.Transform3D,r:f32,bake:f32) {
+ orb(h,0,0,0,r,r,.115*r,coat(.93,.328,.041))
+ orb(h,0,0,.038*r,.906*r,.906*r,.106*r,if bake>0 {coat(1,.63,.061)} else {white()})
+ if bake>0 {
+ for i in 0..25 {
+ let f=i.to_f32()
+ let a=f*2.4
+ let d=.152*std.f32.sqrt(f)
+ orb(h,r*d*sin(a),r*d*cos(a),r*(.144-.071*d*d),.106*r,.106*r,.018*r,ruby())
+ if bake>1 {orb(h,r*d*sin(a+.31),r*d*cos(a+.31),r*(.15-.07*d*d),.053*r,.114*r,.045*r,leaf())}
+ }}
+}
+priv fn vine(c:Cast,mut s:bloodshot.Scene3D,a:bloodshot.V3,b:bloodshot.V3,r:f32,t:f32) {
+ let last=a
+ for i in 1..10 {
+ let f=i.to_f32()
+ let v=a.lerp(b,f/9).add(p(sin(f+t),cos(f+t),cos(f*1.37+t)).mul(2*r*sin(f*.349)))
+ link(last,v,r,if i%2u64==0u64 {leaf()} else {coat(.061,.251,.024)})
+ spike(v,v.add(p(3*sin(f*4),1.83,2*cos(f*4)).mul(r)),.68*r,gold())
+ last=v
+ }}
+priv fn wrap(c:Cast,mut s:bloodshot.Scene3D,h:bloodshot.Transform3D,t:f32) {
+ for i in 0..4 {
+ let f=i.to_f32()
+ ring(h.compose(at(0,1.34+.346*f,0).pitch(.25*cos(f*3+t))),1.219,leaf())
+ for j in 0..7 {
+ let a=j.to_f32()*.898
+ spike(h.point(p(1.13*sin(a),1.34+.346*f-.29*cos(a)*cos(f*3+t),1.13*cos(a))),h.point(p(1.48*sin(a),1.54+.346*f-.29*cos(a)*cos(f*3+t),1.48*cos(a))),.091,leaf())
+ }
+ }}
+priv fn actor(c:Cast,mut s:bloodshot.Scene3D,h:bloodshot.Transform3D,k:u64,t:f32,b:f32,voice:f32,mood:f32,look:f32,nod:f32,lean:f32,twist:f32,run:f32,fly:f32,guard:f32,punch:f32,other:f32,lift:f32,shield:f32,seat:f32,duck:f32) {
+ let w=k==0u64
+ let cat=k>=2u64
+ let o=k==1u64
+ let dark=ink()
+ let skin=if k==5u64 || k==7u64 {coat(.66,.28,.096)} else if k==6u64 || k==8u64 {coat(.89,.49,.317)} else if k==9u64 {coat(.07,.44,.79)} else if w {coat(.91,.424,.225)} else if o {coat(.157,.57,.204)} else {coat(.394,.238,.865)}
+ let cloth=if k==10u64 {white()} else if k==5u64 || k==8u64 {coat(.019,.112,.667)} else if k==6u64 {coat(.94,.126,.029)} else if k==7u64 {coat(.45,.005,.235)} else if k==9u64 {ink()} else if w {ruby()} else if o {coat(.019,.102,.079)} else {if k==2u64 {white()} else {coat(.072,.055,.21)}}
+ let trim=if w {ruby()} else if o {shine(.207,.431,.052)} else {gold()}
+ let light=if w {ice()} else {acid()}
+ let hair=if w {coat(.021,.017,.083)} else {dark}
+ let step=sin(b*18)
+ let breath=.037*sin(b*3)
+ let base=h.compose(at(.044*sin(b*3),1.62-.19*run+.134*step*step*run-.095*guard-1.02*seat-duck,0))
+ let body=base.compose(at(0,breath,0).pitch(lean+.65*run+.32*fly).yaw(twist+.23*step*run+.31*(other-punch)))
+ orb(base,0,.015,0,.481,.332,.334,cloth)
+ s.instance(c.body,body.scaled(if o {1.52} else {1.23},1.15,.77),cloth)
+ orb(body,0,.219,0,.494,.141,.387,dark)
+ orb(body,0,.236,.36,.164,.123,.051,gold())
+ orb(body,0,1.278,0,.283,.32,.255,skin)
+ for j in 0..2 {
+ let d=j.to_f32()*2-1
+ orb(body,.292*d,1,0,if o {.486} else {.375},.34,.414,cloth)
+ let hip=base.point(p(.268*d,0,0))
+ let stride=std.f32.max(0,d*cos(b*18))
+ let foot=h.point(p(d*(.42+guard*.22+duck*.27),.197+run*(.666*stride)+fly*(.4+.31*d),.18*d+run*(step*d*.89-.17)-fly*.63+seat*(1.21-.11*d)))
+ if seat>.9 {foot=h.point(p(d*.49,.199,-.683))}
+ if h.point(p(0,0,0)).y>=0 {foot.y=std.f32.max(foot.y,.197)}
+ let kneePole=p(d*(.23+.38*duck),seat,1)
+
+ let knee=joint(hip,foot,h.point(kneePole).sub(h.point(p(0,0,0))),.757)
+ if seat>.9 {knee=h.point(p(d*.497,.215,.23))}
+ link(hip,knee,if o {.248} else {.19},cloth)
+ link(knee,foot,.163,if cat {skin} else {dark})
+ link(knee.lerp(foot,.23),foot,.191,trim)
+ let toe=h.point(p(0,0,.117)).sub(h.point(p(0,0,0)))
+ orb(bloodshot.Transform3D.at(foot.add(p(toe.x,0,toe.z))).yaw(look*.18),0,-.021,0,.205,.174,.351,dark)
+ bead(knee,.203,if w {gold()} else {dark})
+ let hit=if j==0u64 {punch} else {other}
+ let shoulder=body.point(p(d*(if o {.782} else {.638}),1.067+.092*hit,0))
+ let wrist=p(d*(.853+.08*sin(b*3+d)),.026+breath*2,.354+.096*cos(b*3+d)).lerp(p(.566*d,1.08+.25*d,.795),guard).lerp(p(.83*d,.527+.466*step*d,-.81*step*d),run).lerp(p(.29*d,1.32,1.28),hit)
+ wrist=wrist.lerp(p(.81*d+.26*sin(b*19)*fly,2.57,.16+.245*d*cos(b*19)*fly),lift)
+ if w && shield>0 {
+ wrist=wrist.lerp(p(.53*d,.69,1.02),guard)
+ }
+ if o && lift>.05 {
+ for n in 0..4 {
+ let v=body.point(wrist.add(p((n.to_f32()-1.5)*.126,.081,.065)))
+ let end=v.add(p((n.to_f32()-1.5)*.067,.358*lift,0))
+ link(v,end,.066,skin)
+ bead(end,.109*lift,acid())
+ spike(end,end.add(p(0,.32*lift,.06)),.052,acid())
+ }}
+ wrist.y=wrist.y+.125*seat
+ if o && hit>.92 && run<.15 && j==0u64 {wrist.z=wrist.z+.158}
+ let hand=body.point(wrist)
+ let elbow=joint(shoulder,hand,body.point(p(d*.8,-.7,-.51)).sub(body.point(p(0,0,0))),.678)
+
+ link(shoulder,elbow,if o {.24} else {.183},if w {cloth} else {skin})
+ link(elbow,hand,if o {.219} else {.165},if w {white()} else {trim})
+ orb(body,d*(if o {.789} else {.646}),1.09,0,if o {.424} else {.285},if o {.338} else {.247},.354,trim)
+ if o {
+ for a in 0..3 {
+ let f=a.to_f32()
+ spike(body.point(p(d*(.64+.166*f),1.28,0)),body.point(p(d*(.684+.31*f),1.85-.154*f,0)),.14,white())
+ }}
+ let fist=body.compose(at(wrist.x,wrist.y,wrist.z).pitch(hit*1.32-.47*lift))
+ if o && hit>.92 && run<.3 {
+ let trail=hand.sub(shoulder).unit()
+ for z in 0..4 {
+ let v=z.to_f32()*1.571
+ let a=hand.add(p(.019,.191*sin(v),.191*cos(v)))
+ spike(a,a.sub(trail.mul(hit*(.76+.26*cos(v)))),.023,if z==0u64 {ice()} else {white()})
+ }}
+ bead(hand,.212,if w {white()} else {skin})
+ for a in 0..4 {
+ let f=a.to_f32()
+ orb(fist,(f-1.5)*.088,-.108,.102,.062,.118,.085,if w {white()} else {skin})
+ }
+ orb(fist,-d*.159,.032,.112,.091,.128,.097,if w {white()} else {skin})
+ if w && j==0u64 && shield>.001 {
+ if lift>.01 && lift<.98 {
+ for k in 0..9 {
+ let g=k.to_f32()
+ let start=hand.add(p(.62*cos(g*2.4),0,.62*sin(g*2.4)))
+ spike(start,start.add(p(-.92,1.41+.63*sin(g*4),0)),.061,if k%2u64==0u64 {gold()} else {white()})
+ }}
+ let center=body.compose(at(wrist.x+guard*.53,wrist.y+.33*guard,wrist.z+.26))
+ pie(center.compose(at(0,0,0).pitch(-lift*1.57)).compose(spin(at(0,0,0),b*2)),shield,1)
+ }
+ if w {
+ rod(body.point(p(.432*d,1.26,.233)),body.point(p(.372*d,.42,.349)),.045,white())
+ }
+ }
+ if w {
+ orb(body,0,.178,.311,.544,.312,.106,white())
+ box(body,0,-.31,.499,1.06,.941,.067,white())
+ orb(body,0,.89,.419,.337,.337,.052,ruby())
+ spike(body.point(p(0,1.071,.495)),body.point(p(0,.682,.496)),.197,white())
+ rod(body.point(p(-.177,1.076,.512)),body.point(p(.177,1.076,.512)),.034,white())
+ } else if cat {
+ orb(body,0,.938,.358,.175,.287,.121,ice())
+ }
+ let head=spin(body.compose(at(0,1.824,.062).yaw(look+.051*sin(b*2)).pitch(nod-.57*run-.15*fly+.047*sin(b*4)+.052*voice)),.043*sin(b*2.7)+.083*mood)
+ s.instance(c.face,head.scaled(1,1,1),skin)
+ orb(head,0,-.305-.057*voice,.112,if o {.472} else {.356},.257,.364,skin)
+ if w {
+ orb(head,0,.45,-.062,.624,.376,.604,white())
+ ring(head.compose(at(0,.38,0)),.637,white())
+ for j in 0..7 {
+ let f=j.to_f32()
+ orb(head,.435*sin(f*.898),.807+.05*cos(f*3),.414*cos(f*.898),.341,.394,.337,white())
+ }
+ orb(head,0,.87,0,.524,.426,.536,white())
+ orb(head,0,.053,.514,.164,.101,.046,dark)
+ } else if o {
+ for j in 0..9 {
+ let f=j.to_f32()-4
+ spike(head.point(p(.097*f,.39,.144)),head.point(p(.184*f,1.1-.034*f*f,-.35+.162*cos(f*7))),.181,if j%2u64==0u64 {coat(.023,.284,.073)} else {trim})
+ }} else {
+ orb(head,0,.24,-.19,.673,.548,.583,ink())
+ for j in 0..9 {
+ let f=j.to_f32()
+ let a=f*.699
+ if k==2u64 || k==4u64 || k==6u64 || k==8u64 {
+ orb(head,.528*sin(a),-.33,-.421+.36*cos(a),.214,.948,.196,coat(.098,.032,.248))
+ let crown=if k==4u64 {0} else {1.56*(1-smooth(b,137,139))}
+ if b>124 {
+ if j==0u64 {ring(head.compose(at(0,.54+crown,0)),.612,gold())}
+ spike(head.point(p(.552*sin(a),.53+crown,.552*cos(a))),head.point(p(.77*sin(a),1.04+.21*cos(a*3)+crown,.77*cos(a))),.152,gold())
+ bead(head.point(p(.593*sin(a),.637+crown,.593*cos(a))),.079,ice())
+ }
+ } else if k==5u64 || k==7u64 || k==9u64 {
+ spike(head.point(p(.41*sin(a),.32,.34*cos(a))),head.point(p(.73*sin(a),.841+.18*sin(a*4),.72*cos(a))),.199,if k==5u64 {gold()} else {cloth})
+ } else if j==0u64 {ring(head.compose(at(0,.36,0)),.701,ice())}
+ }}
+ let shut=if mood>1.4 {.07} else if sin(4.7*b)+cos(2.8*b)>1.91 {.065} else {1}
+ let wide=if mood<-.45 {1.35} else {1}
+ for j in 0..2 {
+ let d=j.to_f32()*2-1
+ if o {
+ spike(head.point(p(.424*d,.044,0)),head.point(p(1.03*d,.331,-.261)),.205,skin)
+ ring(head.compose(at(.64*d,-.076,0).pitch(1.57)),.124,gold())
+ } else if cat {
+ orb(head,.562*d,-.12,0,.093,.172,.098,gold())
+ if k==2u64 && b>135 && b<162 {rod(head.point(p(.27*d,-.076,.529)),head.point(p(.32*d,-.34-.09*sin(b*2),.431)),.016,ice())}
+ } else {
+ orb(head,.528*d,-.086,0,.105,.172,.091,skin)
+ orb(head,.483*d,.041,-.076,.109,.32,.324,hair)
+ }
+ let eye=head.compose(at(.224*d,.023,.49).yaw(.409*d))
+ if w {orb(eye,0,0,-.026,.32,.221,.096,dark)}
+ let lid=shut*wide
+ orb(eye,0,0,.025,.203,.123*lid,.063,dark)
+ orb(eye,0,-.009,.036,.191,.102*lid,.061,white())
+ let gaze=.028*sin(b*2)+.041*look
+ orb(eye,gaze,-.007,.089,.083,.107*lid,.027,if w {ice()} else {gold()})
+ orb(eye,gaze,-.007,.111,.043,.079*lid,.016,dark)
+ orb(eye,gaze-.024,.029*lid,.128,.021,.024*lid,.009,white())
+ let brow=spin(eye.compose(at(0,.153-.021*mood+.026*d*mood+.067*(wide-1),.062)),d*(.21+.21*mood))
+ orb(brow,0,0,0,.239,.044,.048,dark)
+ if o {spike(head.point(p(.279*d,-.413,.429)),head.point(p(.318*d,-.27,.54)),.085,white())}
+ rod(head.point(p(.095*d,-.339,.503)),head.point(p(.226*d,-.334+if o && b>165 {.082*smooth(b,165,166.6)*(1+.74*d)} else {.067*mood*d},.437)),.022,dark)
+ }
+ orb(head,0,-.136,.537,if o {.159} else {.093},.077,.087,skin)
+ orb(head,0,-.346-.046*voice,.477,.184+.031*mood,.019+.097*voice,.043,dark)
+ if voice>.12 {orb(head,0,-.325,.519,.139,.023*voice,.011,white())}
+}

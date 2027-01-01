@@ -1,0 +1,38 @@
+[
+  {
+    "src": "../Veggie-Special-Battle-Cut.mp4",
+    "out": "chapter0.mp4",
+    "start": 0,
+    "end": 816
+  },
+  {
+    "src": "../Veggie-Special-Battle-Cut.mp4",
+    "out": "chapter1.mp4",
+    "start": 816,
+    "end": 1293
+  },
+  {
+    "src": "../Veggie-Special-Battle-Cut.mp4",
+    "out": "chapter2.mp4",
+    "start": 1293,
+    "end": 1548
+  },
+  {
+    "src": "../Veggie-Special-Battle-Cut.mp4",
+    "out": "chapter3.mp4",
+    "start": 1548,
+    "end": 1741
+  },
+  {
+    "src": "../Veggie-Special-Battle-Cut.mp4",
+    "out": "chapter4.mp4",
+    "start": 1741,
+    "end": 2556
+  },
+  {
+    "src": "../Veggie-Special-Battle-Cut.mp4",
+    "out": "chapter5.mp4",
+    "start": 2556,
+    "end": 4464
+  }
+]

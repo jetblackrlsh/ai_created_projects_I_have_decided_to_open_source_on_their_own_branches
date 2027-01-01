@@ -1,0 +1,38 @@
+namespace game
+test "a block cannot cover a different lane" {
+ let g=Play {stage:1,state:.Playing,phase:143,slash:15}
+ let s=kit.Sound.new(registered())
+ fight(mut g,kit.Input {},mut s)
+ assert g.hp==2
+}
+test "the correct lane still needs a dash" {
+ let g=Play {stage:2,state:.Playing,phase:139}
+ g.z=goal(g)
+ g.lane=g.z
+ let s=kit.Sound.new(registered())
+ fight(mut g,kit.Input {},mut s)
+ assert g.hp==2
+}
+test "a leap on time beats closing jaws" {
+ let g=Play {stage:2,state:.Playing,phase:139,jump:23}
+ g.z=goal(g)
+ g.lane=g.z
+ let s=kit.Sound.new(registered())
+ fight(mut g,kit.Input {},mut s)
+ assert g.chain==1
+}
+test "short spin fails" {
+ let g=Play {stage:4,state:.Playing,wave:2,phase:87,charge:22}
+ g.z=goal(g)
+ g.lane=g.z
+ let s=kit.Sound.new(registered())
+ fight(mut g,kit.Input {},mut s)
+ assert g.hp==2
+}
+test "retry restores only banked points" {
+ let g=Play {stage:3,state:.Lost,hp:0,bank:3000,points:3100}
+ reset(mut g)
+ assert g.points==3000
+ assert g.hp==3
+ assert g.boss==1
+}

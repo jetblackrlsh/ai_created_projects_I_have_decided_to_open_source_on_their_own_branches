@@ -1,0 +1,212 @@
+/// Static ground made of triangles. Build once from world coordinates, keep alongside the level.
+namespace kit
+
+@derive(Copy)
+priv struct Face { a: Vec3, b: Vec3, c: Vec3, surface: Surface }
+@derive(Copy)
+priv struct Branch { lo: Vec3, hi: Vec3, first: u64, count: u64, skip: u64 }
+
+/// The tree is in visiting order. On missing a box jump straight past everything in it.
+pub struct MeshCollider {
+    priv faces: Vec<Face>
+    priv order: Vec<u64>
+    priv tree: Vec<Branch>
+}
+
+priv fn vertex(m: Mesh, i: u64) -> Vec3 {
+    let v = m.corners[m.indices[i].to_u64()]
+    vec3(v[0], v[1], v[2])
+}
+/// Each three indices are one triangle, numbered from zero in their original order.
+pub fn mesh_collider(m: Mesh, surface: Surface) -> Option<MeshCollider> {
+    if m.indices.len() % 3 != 0 { return .None }
+    for i in m.indices { if i.to_u64() >= m.corners.len() { return .None } }
+    let out = MeshCollider { faces: [], order: [], tree: [] }
+    for i in 0..m.triangles() {
+        let k = i * 3
+        let (a, b, c) = (vertex(m, k), vertex(m, k + 1), vertex(m, k + 2))
+        if !a.is_finite() || !b.is_finite() || !c.is_finite() { return .None }
+        out.faces.push(Face { a, b, c, surface })
+        let area = b.minus(a).cross(c.minus(a)).length()
+        if !area.is_finite() { return .None }
+        if area > 1.0e-12 { out.order.push(i) }
+    }
+    let n = out.order.len()
+    if n > 0 { branch(mut out, 0, n) }
+    .Some(out)
+}
+pub fn MeshCollider.set_surface(mut m: MeshCollider, i: u64, surface: Surface) -> bool {
+    if i >= m.faces.len() { return false }
+    m.faces[i].surface = surface
+    true
+}
+priv fn lower_corner(a: Vec3, b: Vec3) -> Vec3 { vec3(a.x.min(b.x), a.y.min(b.y), a.z.min(b.z)) }
+priv fn upper_corner(a: Vec3, b: Vec3) -> Vec3 { vec3(a.x.max(b.x), a.y.max(b.y), a.z.max(b.z)) }
+
+/// Median along the longest side. Triangle number breaks ties, even for coincident faces.
+priv fn branch(mut m: MeshCollider, first: u64, count: u64) {
+    let lo = m.faces[m.order[first]].a
+    let hi = lo
+    for i in first..(first + count) {
+        let t = m.faces[m.order[i]]
+        lo = lower_corner(lo, lower_corner(t.a, lower_corner(t.b, t.c)))
+        hi = upper_corner(hi, upper_corner(t.a, upper_corner(t.b, t.c)))
+    }
+    let index = m.tree.len()
+    m.tree.push(Branch { lo, hi, first, count, skip: index + 1 })
+    if count <= 8 { return }
+    let d = hi.minus(lo)
+    let axis = if d.x >= d.y && d.x >= d.z { RIGHT } else if d.y >= d.z { UP } else { AHEAD }
+    let keys: Vec<(f32, u64)> = []
+    for i in first..(first + count) {
+        let k = m.order[i]
+        let t = m.faces[k]
+        keys.push((t.a.dot(axis) + t.b.dot(axis) + t.c.dot(axis), k))
+    }
+    keys.sort_by { (a: (f32, u64), b: (f32, u64)) -> std.Ordering =>
+        if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { a.1.cmp(b.1) }
+    }
+    for i in 0..count { m.order[first + i] = keys[i].1 }
+    let mid = count / 2
+    branch(mut m, first, mid)
+    branch(mut m, first + mid, count - mid)
+    let end = m.tree.len()
+    m.tree[index].count = 0
+    m.tree[index].skip = end
+}
+
+priv fn edge_point(p: Vec3, a: Vec3, b: Vec3) -> Vec3 {
+    let v = b.minus(a)
+    a.plus(v.times((p.minus(a).dot(v) / v.dot(v)).max(0.0).min(1.0)))
+}
+/// The perpendicular foot if it is in the face. Otherwise one of the three edges is closest.
+priv fn foot(t: Face, p: Vec3, n: Vec3) -> Vec3 {
+    let (a, b, c) = (t.a, t.b, t.c)
+    if b.minus(a).cross(p.minus(a)).dot(n) >= 0.0 && c.minus(b).cross(p.minus(b)).dot(n) >= 0.0 && a.minus(c).cross(p.minus(c)).dot(n) >= 0.0 {
+        return p.minus(n.times(p.minus(a).dot(n)))
+    }
+    let v = edge_point(p, a, b)
+    for q in [edge_point(p, b, c), edge_point(p, c, a)] {
+        if q.minus(p).dot(q.minus(p)) < v.minus(p).dot(v.minus(p)) { v = q }
+    }
+    v
+}
+
+/// A ray or a ball on its way. The best distance so far also shortens the search.
+pub struct GroundQuery {
+    priv r: Ray
+    priv radius: f32
+    priv limit: f32
+    priv reach: f32 = std.f32.INFINITY
+    priv best: Option<Hit> = .None
+    priv overlap: bool = false
+    priv settling: bool = false
+    priv wall: f32 = std.f32.INFINITY
+    priv skip: Option<u64> = .None
+    priv tried: u64 = 0
+}
+pub trait Ground {
+    fn trace(g: Self, mut q: GroundQuery)
+    fn material(g: Self, i: u64) -> Surface
+    fn face_up(g: Self, i: u64) -> f32
+}
+priv fn face_hit(t: Face, q: GroundQuery) -> Option<Hit> {
+    if q.radius == 0.0 { return q.r.hits_triangle(t.a, t.b, t.c) }
+    let cross = t.b.minus(t.a).cross(t.c.minus(t.a))
+    let l = cross.length()
+    if !(l > 1.0e-12) { return .None }
+    let n = cross.times(1.0 / l)
+    let fallback = if q.r.way.dot(n) > 0.0 { n.times(-1.0) } else { n }
+    // A filled triangle is convex. As in meets, a step to its supporting plane cannot pass the face.
+    let far: f32 = 0.0
+    for i in 0..32u32 {
+        let p = q.r.point(far)
+        let at = foot(t, p, n)
+        let away = p.minus(at)
+        let gap = away.length() - q.radius
+        let normal = away.unit_or(fallback)
+        let closing = -normal.dot(q.r.way)
+        let left = q.reach - far
+        if gap <= ON_IT {
+            if !(closing > GRAZE || closing * left > GRAZE) { return .None }
+            return .Some(Hit { at, far, normal })
+        }
+        if !(closing > 0.0 && closing * left >= gap) { return .None }
+        let next = far + gap / closing
+        // Far out, the last gap can be smaller than one step between representable distances.
+        if next == far || i == 31 { return .Some(Hit { at, far, normal }) }
+        far = next
+    }
+    .None
+}
+priv fn try_face(mut q: GroundQuery, t: Face, index: u64) {
+    if q.skip == .Some(index) { return }
+    q.tried += 1
+    if q.overlap {
+        let n = face_normal(t)
+        let at = foot(t, q.r.from, n)
+        let away = q.r.from.minus(at)
+        let depth = q.radius - away.length()
+        if !(depth > ROUNDING) { return }
+        if q.best is .Some(old) {
+            if -depth > old.far || (-depth == old.far && index >= old.which) { return }
+        }
+        q.best = .Some(Hit { at, far: -depth, normal: away.unit_or(n), which: index, surface: t.surface })
+        return
+    }
+    let .Some(h) = face_hit(t, q) else { return }
+    if !(h.far <= q.limit) { return }
+    if q.settling && !walkable_face(h.normal, face_normal(t).y) {
+        q.wall = q.wall.min(h.far)
+        return
+    }
+    if q.best is .Some(old) { if h.far == old.far && index >= old.which { return } }
+    q.limit = h.far
+    q.best = .Some(Hit { which: index, surface: t.surface, ..h })
+}
+priv fn crosses(q: GroundQuery, b: Branch) -> bool {
+    let (p, w) = (q.r.from, q.r.way)
+    let (low, high) = (0.0f64, q.limit.to_f64())
+    let extra = q.radius.to_f64() + ON_IT.to_f64()
+    for (x, v, lo, hi) in [(p.x, w.x, b.lo.x, b.hi.x), (p.y, w.y, b.lo.y, b.hi.y), (p.z, w.z, b.lo.z, b.hi.z)] {
+        let (a, z) = (lo.to_f64() - extra - x.to_f64(), hi.to_f64() + extra - x.to_f64())
+        if v == 0.0 {
+            if a > 0.0 || z < 0.0 { return false }
+        } else {
+            let (left, right) = (a / v.to_f64(), z / v.to_f64())
+            low = low.max(left.min(right))
+            high = high.min(left.max(right))
+            if low > high { return false }
+        }
+    }
+    true
+}
+priv fn face_normal(t: Face) -> Vec3 { t.b.minus(t.a).cross(t.c.minus(t.a)).unit() }
+priv fn walkable_face(n: Vec3, y: f32) -> bool { n.y > GROUND_NORMAL || (n.y >= EDGE_NORMAL && y > GROUND_NORMAL) }
+
+impl Ground for MeshCollider {
+    fn material(g: Self, i: u64) -> Surface { g.faces[i].surface }
+    fn face_up(g: Self, i: u64) -> f32 { face_normal(g.faces[i]).y }
+    fn trace(g: Self, mut q: GroundQuery) {
+        let i = 0u64
+        while i < g.tree.len() {
+            let b = g.tree[i]
+            if !crosses(q, b) { i = b.skip ; continue }
+            for j in b.first..(b.first + b.count) {
+                let k = g.order[j]
+                try_face(mut q, g.faces[k], k)
+            }
+            i += 1
+        }
+    }
+}
+priv fn on_ground_ray<G: Ground>(g: G, r: Ray, radius: f32, most: f32) -> Option<Hit> {
+    if !(most >= 0.0) || !radius.is_finite() || !r.from.is_finite() || !r.way.is_finite() || r.way == (Vec3 {}) { return .None }
+    let q = GroundQuery { r, radius: long(radius), limit: most, reach: most }
+    g.trace(mut q)
+    q.best
+}
+/// Front faces only, like Ray.hits_triangle. Hit.which is the original triangle number.
+pub fn MeshCollider.ray(g: MeshCollider, r: Ray, most: f32) -> Option<Hit> { on_ground_ray(g, r, 0.0, most) }
+/// A ball can hit either side, including edges and corners.
+pub fn MeshCollider.first_ball(g: MeshCollider, r: Ray, radius: f32, most: f32) -> Option<Hit> { on_ground_ray(g, r, radius, most) }

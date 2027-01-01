@@ -1,0 +1,164 @@
+[
+  {
+    "src": "../Veggie-Special-Battle-Cut.mp4",
+    "out": "chapter0.mp4",
+    "start": 0,
+    "end": 816,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "34.000000",
+          "nb_frames": "816"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "34.000000",
+          "nb_frames": "1595"
+        }
+      ],
+      "format": {
+        "duration": "34.000000"
+      }
+    }
+  },
+  {
+    "src": "../Veggie-Special-Battle-Cut.mp4",
+    "out": "chapter1.mp4",
+    "start": 816,
+    "end": 1293,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "19.875000",
+          "nb_frames": "477"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "19.875000",
+          "nb_frames": "933"
+        }
+      ],
+      "format": {
+        "duration": "19.875000"
+      }
+    }
+  },
+  {
+    "src": "../Veggie-Special-Battle-Cut.mp4",
+    "out": "chapter2.mp4",
+    "start": 1293,
+    "end": 1548,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "10.625000",
+          "nb_frames": "255"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "10.625000",
+          "nb_frames": "500"
+        }
+      ],
+      "format": {
+        "duration": "10.625000"
+      }
+    }
+  },
+  {
+    "src": "../Veggie-Special-Battle-Cut.mp4",
+    "out": "chapter3.mp4",
+    "start": 1548,
+    "end": 1741,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "8.041667",
+          "nb_frames": "193"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "8.041000",
+          "nb_frames": "378"
+        }
+      ],
+      "format": {
+        "duration": "8.041667"
+      }
+    }
+  },
+  {
+    "src": "../Veggie-Special-Battle-Cut.mp4",
+    "out": "chapter4.mp4",
+    "start": 1741,
+    "end": 2556,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "33.958333",
+          "nb_frames": "815"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "33.958000",
+          "nb_frames": "1593"
+        }
+      ],
+      "format": {
+        "duration": "33.958333"
+      }
+    }
+  },
+  {
+    "src": "../Veggie-Special-Battle-Cut.mp4",
+    "out": "chapter5.mp4",
+    "start": 2556,
+    "end": 4464,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "79.500000",
+          "nb_frames": "1908"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "79.500000",
+          "nb_frames": "3728"
+        }
+      ],
+      "format": {
+        "duration": "79.500000"
+      }
+    }
+  }
+]

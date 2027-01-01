@@ -1,0 +1,221 @@
+/// What a loaded model is. Buffers marked "GPU" go to a WebGPU buffer byte for byte.
+namespace model
+
+/// Floats per vertex in `Mesh.verts` and bytes per vertex in `Mesh.skin`.
+pub const VERT_FLOATS: u64 = 8
+pub const SKIN_BYTES: u64 = 12
+/// Floats per joint in a palette: one `Affine`.
+pub const JOINT_FLOATS: u64 = 12
+
+/// The most a model may hold. All but the last two are what every WebGPU device must offer.
+/// Joint numbers are bytes, so a skin has at most 256 joints.
+pub const MAX_JOINTS: u64 = 256
+/// 256 MiB, the largest buffer, in 32-byte vertices.
+pub const MAX_VERTICES: u64 = 8388608
+/// 256 MiB in u32 indices: 22 million triangles.
+pub const MAX_INDICES: u64 = 67108864
+pub const MAX_IMAGE_SIDE: u64 = 8192
+pub const MAX_NODES: u64 = 65536
+/// In one mesh. Each is another pass over the vertices, so a frame should use far fewer.
+pub const MAX_MORPHS: u64 = 256
+/// Floats in all clips, or in all morph targets, of one model: 256 MiB each.
+pub const MAX_FLOATS: u64 = 67108864
+/// All of a model but its images, once unpacked: 64 MiB and 16 times the file, and never over 1 GiB.
+/// Loading one of ours takes at most four times its size in all. Without this a small file that uses the
+/// same bytes many times over could fill a browser tab.
+pub const FREE_BYTES: u64 = 67108864
+pub const MOST_GROWTH: u64 = 16
+pub const MAX_BYTES: u64 = 1073741824
+pub const MAX_CLIP_SECONDS: f64 = 600.0
+
+pub enum LoadError {
+    /// Not a .glb file at all, or not version 2.
+    NotGlb { what: str }
+    /// The file ends early: `need` bytes were promised, `have` are there.
+    CutOff { need: u64, have: u64 }
+    BadJson { at: u64 }
+    /// Breaks the glTF rules.
+    Invalid { what: str }
+    /// Legal glTF that none of our files use, so nothing here reads it.
+    Unsupported { what: str }
+    TooBig { what: str, got: u64, limit: u64 }
+}
+
+pub fn LoadError.message(e: LoadError) -> str {
+    match e {
+        .NotGlb(what) => "not a .glb file: $what",
+        .CutOff { need, have } => "the file is cut off: it needs ${need} bytes and has ${have}",
+        .BadJson(at) => "the JSON part is broken at byte ${at}",
+        .Invalid(what) => "broken model: $what",
+        .Unsupported(what) => "not supported: $what",
+        .TooBig { what, got, limit } => "too big: ${got} $what, the limit is ${limit}",
+    }
+}
+
+/// How a file's clips are made ready, as Godot's importer does it: resampled at a fixed rate, and what never moves
+/// left out.
+pub struct LoadOptions {
+    /// Clips are resampled this many times a second.
+    pub bake_fps: f64 = 30.0
+    /// Leave out what stays at rest in every clip.
+    pub drop_still_tracks: bool = true
+    /// Thin out keys as Godot's animation optimizer does.
+    pub thin_keys: bool = false
+    /// When not empty, only these nodes keep their movement tracks; the others only turn.
+    pub moves_only: Vec<str> = []
+    /// Clips that repeat. A .glb does not say.
+    pub loops: Vec<str> = []
+    /// For files that others made, with any program. Off, whatever we don't use ourselves is refused, so that nothing slips in unseen. On, what a
+    /// picture can do without is passed over: cameras, extensions that the file doesn't call necessary, more sets of weights or colours, points
+    /// and lines; and what is missing is worked out: normals, indices, a skin's bind pose, names that come twice.
+    pub from_anywhere: bool = false
+}
+
+pub struct Model {
+    /// Parents come before their children.
+    pub nodes: Vec<Node>
+    pub meshes: Vec<Mesh>
+    pub skins: Vec<Skin>
+    pub clips: Vec<Clip>
+    pub materials: Vec<Material>
+    pub textures: Vec<Texture>
+    pub images: Vec<Image>
+    /// Morph weights in a `Pose`; each mesh node's share starts at `Node.first_morph`.
+    pub morph_count: u64
+}
+
+pub struct Node {
+    pub name: str
+    pub parent: Option<u64>
+    pub rest: Trs
+    pub mesh: Option<u64>
+    pub skin: Option<u64>
+    pub first_morph: u64
+    /// The file's own `extras` for this node, as JSON text. Empty when there are none.
+    pub extras: str
+}
+
+pub struct Mesh {
+    pub name: str
+    /// GPU, 32 bytes a vertex: position xyz, normal xyz, uv.
+    pub verts: Vec<f32>
+    /// GPU, 12 bytes a vertex: four joint numbers (u8), then four weights (u16, sum 65535).
+    /// Empty for a mesh without a skin.
+    pub skin: Vec<u8>
+    /// GPU: triangle list, counter-clockwise from the front.
+    pub indices: Vec<u32>
+    /// Optional GPU streams, empty when the file has none. A primitive that lacks one the others
+    /// have gets zeroes (tangents: work it out in the shader) or white (colours).
+    /// Tangents: xyz and the sign of the bitangent.
+    pub tangents: Vec<f32>
+    /// A second uv.
+    pub uv1: Vec<f32>
+    /// Linear rgba.
+    pub colors: Vec<f32>
+    pub morphs: Vec<Morph>
+    pub primitives: Vec<Primitive>
+}
+
+/// One morph target. Add `weight * delta` before skinning. GPU: 3 floats a vertex each.
+pub struct Morph { pub name: str, pub weight: f32, pub positions: Vec<f32>, pub normals: Vec<f32> }
+
+pub struct Primitive {
+    pub first_index: u64
+    pub index_count: u64
+    pub first_vertex: u64
+    pub vertex_count: u64
+    pub material: Option<u64>
+    /// Around the vertices as stored, wherever their morphs can take them: weights from 0 to 1, or as
+    /// far as a clip goes.
+    pub bounds: Box3
+}
+
+pub struct Skin {
+    /// Joint number to node.
+    pub joints: Vec<u64>
+    /// Model space in the bind pose to joint space.
+    pub inverse_bind: Vec<Affine>
+    /// Around everything a joint can move, in joint space, morphs included.
+    pub reach: Vec<Box3>
+}
+
+@derive(Copy, Eq, Show)
+pub enum Path { Move, Turn, Scale, Morph { index: u64 } }
+
+/// Keys `first_key..first_key + keys` of `Clip.times`; values from `first_value` on, 3 floats a
+/// key (4 for a turn, 1 for a morph weight).
+@derive(Copy)
+pub struct Track { pub node: u64, pub path: Path, pub step: bool, pub first_key: u64, pub keys: u64, pub first_value: u64 }
+
+pub struct Clip {
+    pub name: str
+    /// Seconds.
+    pub length: f64
+    pub loops: bool
+    pub times: Vec<f32>
+    pub values: Vec<f32>
+    pub tracks: Vec<Track>
+    /// Around the whole model through the whole clip, in model space.
+    pub bounds: Box3
+}
+
+@derive(Copy, Eq, Show)
+pub enum Alpha { Opaque, Mask { cutoff: f32 }, Blend }
+
+/// Which texture, and which uv set of the mesh it uses (0 or 1).
+@derive(Copy, Eq)
+pub struct TextureUse { pub texture: u64, pub uv_set: u64 }
+
+pub struct Material {
+    pub name: str
+    pub base_color: [f32; 4]
+    pub base_texture: Option<TextureUse>
+    pub metallic: f32
+    pub roughness: f32
+    /// Roughness in green, metallic in blue.
+    pub metal_rough_texture: Option<TextureUse>
+    pub normal_texture: Option<TextureUse>
+    pub normal_scale: f32
+    /// Red.
+    pub occlusion_texture: Option<TextureUse>
+    pub occlusion_strength: f32
+    pub emissive: [f32; 3]
+    pub emissive_texture: Option<TextureUse>
+    /// KHR_materials_specular: how strong the plain (non-metal) reflection is, 1 by default.
+    pub specular: f32
+    pub alpha: Alpha
+    pub double_sided: bool
+    pub extras: str
+}
+
+@derive(Copy, Eq, Show)
+pub enum Filter { Nearest, Linear }
+@derive(Copy, Eq, Show)
+pub enum Wrap { Repeat, Clamp, Mirror }
+
+pub struct Texture {
+    pub image: u64
+    pub mag: Filter
+    pub min: Filter
+    /// Between mip levels.
+    pub mip: Filter
+    pub wrap_u: Wrap
+    pub wrap_v: Wrap
+}
+
+@derive(Copy, Eq, Show)
+pub enum ImageKind { Png, Jpeg }
+
+/// The picture as it is in the file; decoding it is the drawing side's job.
+pub struct Image {
+    pub name: str
+    pub kind: ImageKind
+    pub width: u64
+    pub height: u64
+    /// Colours (base colour, emissive) are sRGB. Normals, roughness and the like are not.
+    pub srgb: bool
+    pub bytes: Vec<u8>
+}
+
+pub fn Model.find_clip(m: Model, name: str) -> Option<u64> { m.clips.view_of().find_index { c => c.name == name } }
+pub fn Model.find_node(m: Model, name: str) -> Option<u64> { m.nodes.view_of().find_index { n => n.name == name } }

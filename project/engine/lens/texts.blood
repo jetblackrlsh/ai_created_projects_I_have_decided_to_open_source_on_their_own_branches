@@ -1,0 +1,173 @@
+/// Made by a script from the .wgsl files here. Do not edit.
+namespace lens
+
+/// Before the fragment shader of your last pass: `sharpened`, before the tone curve.
+pub const SHARPEN_WGSL: str = r#"// Gives back some of the sharpness that averaging pictures or smoothing edges takes away. `around`: the mean of the four pixels beside
+// it; `much`: 0 nothing, 0.35 usual. Bounded, so that bright edges get no halo.
+fn sharpened(mid: vec3f, around: vec3f, much: f32) -> vec3f { return clamp(mid + (mid - around) * much, mid * 0.6, mid * 1.5); }
+"#
+
+/// Before the fragment shader of the pass with depth and normals.
+pub const NORMAL_WGSL: str = r#"fn pack_normal(n: vec3f) -> vec2f {
+  let p = n.xy / (abs(n.x) + abs(n.y) + abs(n.z));
+  let q = (1.0 - abs(p.yx)) * select(vec2f(-1.0), vec2f(1.0), p.xy >= vec2f(0.0));
+  return select(p, q, n.z < 0.0);
+}
+fn unpack_normal(e: vec2f) -> vec3f {
+  var n = vec3f(e, 1.0 - abs(e.x) - abs(e.y));
+  let t = max(-n.z, 0.0);
+  n.x += select(t, -t, n.x >= 0.0);
+  n.y += select(t, -t, n.y >= 0.0);
+  return normalize(n);
+}
+"#
+
+/// A whole shader, see occlusion.blood.
+pub const OCCLUSION_WGSL: str = r#"struct Lens {
+  ray_right: vec4f,       // the view ray through a screen point is
+  ray_up: vec4f,          //   forward + x * ray_right + y * ray_up
+  ray_forward: vec4f,
+  jitter: vec4f,          // how far this picture is shifted, in clip space; z: number of the picture
+  screen: vec4f,          // size of the picture; the camera's near distance; how far around a point hides sky from it, metres
+}
+@group(0) @binding(0) var<uniform> lens: Lens;
+fn dither(at: vec2f) -> f32 {
+  let p = at + 5.588238 * (lens.jitter.z % 64.0);
+  return fract(52.9829189 * fract(dot(p, vec2f(0.06711056, 0.00583715))));
+}
+
+fn pack_normal(n: vec3f) -> vec2f {
+  let p = n.xy / (abs(n.x) + abs(n.y) + abs(n.z));
+  let q = (1.0 - abs(p.yx)) * select(vec2f(-1.0), vec2f(1.0), p.xy >= vec2f(0.0));
+  return select(p, q, n.z < 0.0);
+}
+fn unpack_normal(e: vec2f) -> vec3f {
+  var n = vec3f(e, 1.0 - abs(e.x) - abs(e.y));
+  let t = max(-n.z, 0.0);
+  n.x += select(t, -t, n.x >= 0.0);
+  n.y += select(t, -t, n.y >= 0.0);
+  return normalize(n);
+}
+
+struct Screen { @builtin(position) clip: vec4f, @location(0) uv: vec2f }
+@vertex fn vs(@builtin(vertex_index) i: u32) -> Screen {
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+  return Screen(vec4f(p * 2.0 - 1.0, 0.0, 1.0), vec2f(p.x, 1.0 - p.y));
+}
+
+// How much of the sky each point sees past its neighbours: horizons in the depth picture, in two
+// directions a frame, turned per pixel and per frame (after Jimenez et al., GTAO).
+@group(1) @binding(0) var depth: texture_depth_2d;
+@group(1) @binding(1) var motion_normal: texture_2d<f32>;
+
+fn place(uv: vec2f, z: f32) -> vec3f {
+  let p = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0) - lens.jitter.xy;
+  return (lens.ray_forward.xyz + p.x * lens.ray_right.xyz + p.y * lens.ray_up.xyz) * z;
+}
+fn far_at(uv: vec2f) -> f32 {
+  let size = vec2f(textureDimensions(depth));
+  let d = textureLoad(depth, vec2i(clamp(uv * size, vec2f(0.0), size - 1.0)), 0);
+  return select(1e9, lens.screen.z / d, d > 0.0);      // 0 is the sky
+}
+const STEPS = 5;
+
+@fragment fn fs(i: Screen) -> @location(0) f32 {
+  let z = far_at(i.uv);
+  if (z > lens.screen.w * 250.0) { return 1.0; }       // too small to see, or the sky
+  let p = place(i.uv, z * 0.998);
+  let normal = unpack_normal(textureLoad(motion_normal, vec2i(i.uv * vec2f(textureDimensions(motion_normal))), 0).zw);
+  let view = normalize(-p);
+  let up = length(lens.ray_up.xyz);
+  // The reach on screen, as a share of its height; kept small enough to stay cheap.
+  let reach = min(lens.screen.w / (z * up * 2.0), 0.22);
+  if (reach * lens.screen.y < 1.5) { return 1.0; }
+  let turn = dither(i.clip.xy);
+  let start = dither(i.clip.yx + 31.0);
+  var seen = 0.0;
+  for (var d = 0; d < 2; d++) {
+    let a = (f32(d) + turn) * 1.57079633;
+    let way = vec2f(cos(a), sin(a));
+    let ray = normalize(lens.ray_right.xyz) * way.x - normalize(lens.ray_up.xyz) * way.y;
+    // The normal, flattened into the slice through the eye and this direction.
+    let across = normalize(cross(ray, view));
+    let along = cross(view, across);
+    let flat_n = normal - across * dot(normal, across);
+    let len = max(length(flat_n), 1e-4);
+    let tilt = sign(dot(flat_n, along)) * acos(clamp(dot(flat_n, view) / len, -1.0, 1.0));
+    var horizon = vec2f(-1.0);
+    for (var s = 0; s < STEPS; s++) {
+      let r = (f32(s) + start) / f32(STEPS);
+      let off = way * vec2f(lens.screen.y / lens.screen.x, 1.0) * r * r * reach;
+      for (var k = 0; k < 2; k++) {
+        let uv = i.uv + select(-off, off, k == 1);
+        let v = place(uv, far_at(uv)) - p;
+        let dist = length(v);
+        let c = dot(v / max(dist, 1e-4), view);
+        horizon[k] = max(horizon[k], mix(c, -1.0, smoothstep(lens.screen.w * 0.4, lens.screen.w, dist)));
+      }
+    }
+    let h = acos(clamp(horizon, vec2f(-1.0), vec2f(1.0)));
+    let h1 = tilt + max(-h.x - tilt, -1.57079633);
+    let h2 = tilt + min(h.y - tilt, 1.57079633);
+    let c = cos(tilt);
+    let s = sin(tilt);
+    seen += len * 0.25 * ((c + 2.0 * h1 * s - cos(2.0 * h1 - tilt)) + (c + 2.0 * h2 * s - cos(2.0 * h2 - tilt)));
+  }
+  return saturate(seen * 0.5);
+}
+"#
+
+/// A whole shader, see occlusion.blood.
+pub const OCCLUSION_BLUR_WGSL: str = r#"struct Lens {
+  ray_right: vec4f,       // the view ray through a screen point is
+  ray_up: vec4f,          //   forward + x * ray_right + y * ray_up
+  ray_forward: vec4f,
+  jitter: vec4f,          // how far this picture is shifted, in clip space; z: number of the picture
+  screen: vec4f,          // size of the picture; the camera's near distance; how far around a point hides sky from it, metres
+}
+@group(0) @binding(0) var<uniform> lens: Lens;
+fn dither(at: vec2f) -> f32 {
+  let p = at + 5.588238 * (lens.jitter.z % 64.0);
+  return fract(52.9829189 * fract(dot(p, vec2f(0.06711056, 0.00583715))));
+}
+
+fn pack_normal(n: vec3f) -> vec2f {
+  let p = n.xy / (abs(n.x) + abs(n.y) + abs(n.z));
+  let q = (1.0 - abs(p.yx)) * select(vec2f(-1.0), vec2f(1.0), p.xy >= vec2f(0.0));
+  return select(p, q, n.z < 0.0);
+}
+fn unpack_normal(e: vec2f) -> vec3f {
+  var n = vec3f(e, 1.0 - abs(e.x) - abs(e.y));
+  let t = max(-n.z, 0.0);
+  n.x += select(t, -t, n.x >= 0.0);
+  n.y += select(t, -t, n.y >= 0.0);
+  return normalize(n);
+}
+
+struct Screen { @builtin(position) clip: vec4f, @location(0) uv: vec2f }
+@vertex fn vs(@builtin(vertex_index) i: u32) -> Screen {
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+  return Screen(vec4f(p * 2.0 - 1.0, 0.0, 1.0), vec2f(p.x, 1.0 - p.y));
+}
+
+// Averages the occlusion's 4 by 4 pattern without crossing edges.
+@group(1) @binding(0) var depth: texture_depth_2d;
+@group(1) @binding(1) var occlusion: texture_2d<f32>;
+fn away(d: f32) -> f32 { return select(1e9, lens.screen.z / d, d > 0.0); }
+@fragment fn fs(i: Screen) -> @location(0) f32 {
+  let size = vec2i(textureDimensions(occlusion));
+  let full = vec2f(textureDimensions(depth));
+  let at = vec2i(i.clip.xy);
+  let z = away(textureLoad(depth, vec2i(i.uv * full), 0));
+  var sum = 0.0;
+  var total = 0.0;
+  for (var y = -2; y <= 1; y++) { for (var x = -2; x <= 1; x++) {
+    let q = clamp(at + vec2i(x, y), vec2i(0), size - 1);
+    let zq = away(textureLoad(depth, vec2i((vec2f(q) + 0.5) / vec2f(size) * full), 0));
+    let w = max(1.0 - abs(zq - z) / (0.04 * z + lens.screen.w / 32.0), 0.0) + 1e-4;
+    sum += w * textureLoad(occlusion, q, 0).r;
+    total += w;
+  } }
+  return sum / total;
+}
+"#

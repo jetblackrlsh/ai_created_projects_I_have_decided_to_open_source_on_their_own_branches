@@ -1,0 +1,204 @@
+# Written by orc play --auto
+seed 1
+level medium
+hold begin 1
+wait 1
+hold begin 1
+wait 183
+hold up 1
+wait 126
+hold down 1
+wait 16
+hold down 1
+wait 107
+hold up 1
+wait 122
+hold down 1
+wait 120
+hold up 1
+wait 16
+hold up 1
+wait 101
+hold down 1
+wait 116
+hold up 1
+wait 114
+hold down 1
+wait 186
+hold begin 1
+wait 9
+hold down 1
+wait 123
+hold power 1
+wait 48
+hold up 1
+wait 16
+hold up 1
+wait 59
+hold power 1
+wait 48
+hold down 1
+wait 74
+hold power 1
+wait 48
+hold up 1
+wait 72
+hold power 1
+wait 48
+hold down 1
+wait 70
+hold power 1
+wait 48
+hold down 1
+wait 68
+hold power 1
+wait 48
+hold up 1
+wait 66
+hold power 1
+wait 122
+hold begin 1
+wait 119
+hold dash 1
+wait 58
+hold down 1
+wait 62
+hold dash 1
+wait 58
+hold up 1
+wait 60
+hold dash 1
+wait 58
+hold up 1
+wait 58
+hold dash 1
+wait 58
+hold down 1
+wait 16
+hold down 1
+wait 39
+hold dash 1
+wait 58
+hold up 1
+wait 16
+hold up 1
+wait 37
+hold dash 1
+wait 58
+hold down 1
+wait 52
+hold dash 1
+wait 58
+hold down 1
+wait 50
+hold dash 1
+wait 131
+hold power 1
+hold begin 1
+hold power 9
+hold down+power 1
+hold power 127
+wait 27
+hold power 9
+hold up+power 1
+hold power 16
+hold up+power 1
+hold power 63
+wait 36
+hold down 1
+wait 58
+hold dash 1
+wait 49
+hold power 9
+hold down+power 1
+hold power 76
+wait 27
+hold power 9
+hold up+power 1
+hold power 16
+hold up+power 1
+hold power 57
+wait 27
+hold power 9
+hold down+power 1
+hold power 16
+hold down+power 1
+hold power 55
+wait 36
+hold up 1
+wait 50
+hold dash 1
+wait 49
+hold power 78
+wait 27
+hold power 9
+hold up+power 1
+hold power 66
+wait 27
+hold power 9
+hold down+power 1
+hold power 16
+hold down+power 1
+hold power 47
+wait 36
+hold up 1
+wait 42
+hold dash 1
+wait 131
+hold power 1
+hold begin 1
+hold power 9
+hold up+power 1
+hold power 126
+wait 36
+hold down 1
+wait 16
+hold down 1
+wait 42
+hold dash 1
+wait 49
+hold power 9
+hold up+power 1
+hold power 77
+wait 27
+hold power 85
+wait 36
+hold up 1
+wait 53
+hold dash 1
+wait 49
+hold power 9
+hold down+power 1
+hold power 16
+hold down+power 1
+hold power 54
+wait 27
+hold power 9
+hold up+power 1
+hold power 69
+wait 36
+hold down 1
+wait 47
+hold dash 1
+wait 49
+hold power 9
+hold up+power 1
+hold power 16
+hold up+power 1
+hold power 48
+wait 27
+hold power 9
+hold down+power 1
+hold power 63
+wait 210
+expect state = won
+expect state = won
+expect level = 5
+expect wave = 10
+expect hp = 3
+expect vego = 0
+expect score >= 12000
+expect sound.impact >= 10
+expect sound.knockout = 1
+expect sound.special = 1
+expect reel = 6

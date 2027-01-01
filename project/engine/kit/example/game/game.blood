@@ -1,0 +1,155 @@
+/// Three Coins: get all three before the time is up, and don't fall off. A whole game: it starts,
+/// it can be won and lost, it starts again, and it can play itself.
+namespace game
+
+// The actions, in the order of `about`.
+const LEFT: u32 = 0
+const RIGHT: u32 = 1
+const AHEAD: u32 = 2
+const BACK: u32 = 3
+const JUMP: u32 = 4
+const AGAIN: u32 = 5
+
+const COINS: u64 = 3
+const SECONDS: f32 = 60.0
+const WHITE: kit.Color = kit.Color { r: 255, g: 255, b: 255 }
+
+pub struct Play {
+    hero: kit.Walker
+    eye: kit.Follow
+    /// The floor, the lift, the wheel, the high place: in this order in every step, because the hero rides on them.
+    level: Vec<kit.Solid>
+    coins: Vec<kit.Solid>
+    /// Everything below: who gets there has fallen off.
+    below: kit.Zone
+    left: f32
+    state: kit.State
+    steps: u64
+    seed: u64
+    /// How good the picture is, as `start` was told: a game that starts again keeps it.
+    detail: u32
+}
+
+/// Where everything that moves is at a step.
+fn level_at(steps: u64) -> Vec<kit.Solid> {
+    let t = steps.to_f32() * kit.STEP
+    let lift = kit.vec3(0.0, 1.25 - 1.5 * (t * 0.8).cos(), -11.0)
+    [
+        kit.block(kit.vec3(0.0, -0.5, 0.0), kit.vec3(16.0, 1.0, 16.0)),
+        kit.block(lift, kit.vec3(3.0, 0.5, 3.0)),
+        kit.cylinder(kit.vec3(12.0, -0.25, 0.0), 3.5, 0.5).facing(t * 0.6),
+        kit.block(kit.vec3(0.0, 2.0, -16.0), kit.vec3(6.0, 1.0, 5.0)),
+    ]
+}
+fn coin(at: kit.Vec3) -> kit.Solid { kit.ball(at, 0.5) }
+
+impl kit.Game for Play {
+    fn about() -> kit.About {
+        kit.about("Three Coins")
+            .action("left", ["KeyA", "ArrowLeft"])
+            .action("right", ["KeyD", "ArrowRight"])
+            .action("ahead", ["KeyW", "ArrowUp"])
+            .action("back", ["KeyS", "ArrowDown"])
+            .action("jump", ["Space"])
+            .action("again", ["KeyR", "Enter"])
+            .mouse(.Look)
+    }
+    fn meshes(_level: u32) -> Vec<kit.Mesh> { [] }
+    fn start(seed: u64, detail: u32) -> Self {
+        // the seed only moves the first coin a little
+        let r = kit.dice(seed, "first coin")
+        let feet = kit.vec3(0.0, 0.0, 5.0)
+        let level = level_at(0)
+        Play {
+            hero: kit.walker(feet), eye: kit.follow(feet, level), level, left: SECONDS, state: .Playing, steps: 0, seed, detail,
+            coins: [coin(kit.vec3(r.range_f32(-5.0, -3.0), 0.8, 0.0)), coin(kit.vec3(12.0, 0.8, -2.0)), coin(kit.vec3(0.0, 3.3, -16.0))],
+            below: kit.zone(kit.block(kit.vec3(0.0, -28.0, 0.0), kit.vec3(400.0, 40.0, 400.0))),
+        }
+    }
+    fn step(mut g: Self, i: kit.Input, mut s: kit.Sound) {
+        if i.pressed(AGAIN) {
+            g = Play.start(g.seed, g.detail)
+            return
+        }
+        if g.state != .Playing { return }
+        g.steps += 1
+        g.level = level_at(g.steps)
+        g.hero.step(kit.wish(i.axis(LEFT, RIGHT), i.axis(BACK, AHEAD), g.eye.yaw), i.pressed(JUMP), i.holds(JUMP), g.level)
+        g.eye.step(g.hero.at, i.now.look_x, i.now.look_y, g.level)
+        let body = g.hero.body()
+        // a coin is gone once touched; the zone also says when somebody comes, stays and leaves
+        g.coins.retain { c => !c.touches(body) }
+        let fell = g.below.look(0, body) == .Entered
+        g.left = (g.left - kit.STEP).max(0.0)
+        if g.coins.is_empty() { g.state = .Won } else if fell || g.left == 0.0 { g.state = .Lost }
+    }
+    fn draw(g: Self, mut p: kit.Picture) {
+        p.camera = g.eye.seen(p.between)
+        p.haze = 120.0
+        let colors = [kit.rgb(0x6F9A57), kit.rgb(0xC98B4A), kit.rgb(0x8C7AB8), kit.rgb(0x6F9A57)]
+        for i in 0..g.level.len() { p.solid(g.level[i], colors[i]) }
+        // two bars on the wheel, or nobody would see it turn
+        let wheel = g.level[2]
+        for k in 0..2u64 {
+            p.add(kit.Thing { shape: .Box, at: wheel.middle.plus(kit.vec3(0.0, 0.26, 0.0)), size: kit.vec3(6.6, 0.04, 0.3), turn: kit.turn_about(kit.UP, wheel.yaw + k.to_f32() * std.f32.HALF_PI), color: kit.rgb(0x5B4B85) })
+        }
+        for c in g.coins {
+            let turn = kit.turn_about(kit.RIGHT, std.f32.HALF_PI).then(kit.turn_about(kit.UP, g.steps.to_f32() * 0.05))
+            p.add(kit.Thing { shape: .Cylinder, at: c.middle, size: kit.vec3(0.9, 0.12, 0.9), turn, color: kit.rgb(0xFFC928), glow: 0.35 })
+        }
+        // a dark spot below the hero, where it would land: without it nobody can judge a jump
+        let body = g.hero.body()
+        if kit.ray(body.middle, kit.UP.times(-1.0)).first(g.level, 30.0) is .Some(h) { p.cylinder(h.at, 0.4, 0.03, kit.rgb(0x2A3328)) }
+        p.solid(body, kit.rgb(0xD8483A))
+        p.ball(body.middle.plus(kit.way_of(g.eye.yaw, 0.2).times(0.33)), 0.14, WHITE)
+
+        p.words.text(.TopLeft, 3.0, 3.0, 5.0, WHITE, "Coins ${COINS - g.coins.len()} of $COINS")
+        p.words.bar(.TopRight, 3.0, 4.0, 35.0, 2.5, g.left / SECONDS, kit.rgb(0xFFC928))
+        if g.state == .Won { p.words.text(.Middle, 0.0, -4.0, 12.0, WHITE, "All three!") }
+        if g.state == .Lost { p.words.text(.Middle, 0.0, -4.0, 12.0, WHITE, "Lost") }
+        if g.state != .Playing { p.words.text(.Middle, 0.0, 8.0, 5.0, WHITE, "R to play again") }
+    }
+    fn state(g: Self) -> kit.State { g.state }
+    fn numbers(g: Self, mut n: kit.Numbers) {
+        n.count("coins", (COINS - g.coins.len()).to_i64())
+        n.number("left", g.left)
+        n.place("hero", g.hero.at)
+        n.flag("on_ground", g.hero.on_ground())
+        n.number("lift", g.level[1].middle.y)
+    }
+    /// Goes for the coins one after the other: over the gap to the wheel and back, then up with the lift.
+    fn auto(g: Self) -> Option<kit.Moves> {
+        if g.state != .Playing { return .Some(kit.Moves {}) }
+        let (to, jump) = way_to(g.hero, g.level[1], g.coins[0].middle)
+        let held: Vec<u32> = []
+        let way = to.minus(g.hero.at).turned(-g.eye.yaw)
+        if way.x < -0.25 { held.push(LEFT) }
+        if way.x > 0.25 { held.push(RIGHT) }
+        if way.z < -0.25 { held.push(AHEAD) }
+        if way.z > 0.25 { held.push(BACK) }
+        // a jump let go early is only a hop
+        if jump || g.hero.steer.velocity.y > 0.0 { held.push(JUMP) }
+        .Some(kit.Moves { held: kit.holding(held) })
+    }
+}
+
+/// Where the simple player goes next on its way to a coin, and whether it jumps now.
+fn way_to(hero: kit.Walker, lift: kit.Solid, coin: kit.Vec3) -> (kit.Vec3, bool) {
+    let at = hero.at
+    if coin.x > 8.0 {
+        // straight over the narrowest part of the gap
+        if at.x < 7.0 && at.z.abs() > 0.6 { return (kit.vec3(6.0, 0.0, 0.0), false) }
+        return (if at.x < 9.8 { kit.vec3(10.5, 0.0, 0.0) } else { coin }, false)
+    }
+    if at.x > 8.2 { return (if at.x > 9.8 && at.z.abs() > 0.6 { kit.vec3(10.5, 0.0, 0.0) } else { kit.vec3(6.0, 0.0, 0.0) }, false) }
+    if coin.y < 2.0 || at.z < -13.0 { return (coin, false) }
+    let on_lift = kit.vec3(0.0, 0.0, -11.0)
+    if hero.stands_on == .Some(1) {
+        // up there it is a step across
+        return if lift.middle.y > 2.2 { (coin, at.z < -11.9) } else { (on_lift, false) }
+    }
+    if at.z < -8.2 { return (if at.y > 1.5 { coin } else { on_lift }, false) }
+    let waits = kit.vec3(0.0, 0.0, -6.5)
+    if at.x.abs() > 0.5 || at.z > -6.0 { return (waits, false) }
+    if lift.middle.y < 0.1 || at.z < -7.0 { (on_lift, at.z < -7.3) } else { (waits, false) }
+}

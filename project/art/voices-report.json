@@ -1,0 +1,128 @@
+[
+  {
+    "src": "takes/35.wav",
+    "out": "voice35.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "2.240000"
+        }
+      ],
+      "format": {
+        "duration": "2.240000"
+      }
+    }
+  },
+  {
+    "src": "takes/12.wav",
+    "out": "voice12.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "1.898685"
+        }
+      ],
+      "format": {
+        "duration": "1.898685"
+      }
+    }
+  },
+  {
+    "src": "takes/37.wav",
+    "out": "voice37.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "1.813333"
+        }
+      ],
+      "format": {
+        "duration": "1.813333"
+      }
+    }
+  },
+  {
+    "src": "takes/39.wav",
+    "out": "voice39.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "1.898685"
+        }
+      ],
+      "format": {
+        "duration": "1.898685"
+      }
+    }
+  },
+  {
+    "src": "takes/40.wav",
+    "out": "voice40.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "3.157347"
+        }
+      ],
+      "format": {
+        "duration": "3.157347"
+      }
+    }
+  },
+  {
+    "src": "takes/21.wav",
+    "out": "voice21.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "1.023129"
+        }
+      ],
+      "format": {
+        "duration": "1.023129"
+      }
+    }
+  },
+  {
+    "src": "takes/32.wav",
+    "out": "voice32.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "1.158095"
+        }
+      ],
+      "format": {
+        "duration": "1.158095"
+      }
+    }
+  }
+]
