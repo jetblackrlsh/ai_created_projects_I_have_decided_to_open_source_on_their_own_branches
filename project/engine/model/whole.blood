@@ -1,0 +1,75 @@
+/// Whether a model holds together: every number in it points at something that is there. `load` only makes such models.
+/// Whatever comes as plain bytes, from a worker or a store, is asked before anybody poses or draws it.
+namespace model
+
+priv fn within(at: u64, many: u64, have: u64) -> bool { at <= have && many <= have - at }
+priv fn none_or(len: u64, want: u64) -> bool { len == 0 || len == want }
+
+pub fn Model.is_whole(m: Model) -> bool {
+    if m.nodes.len() > MAX_NODES { return false }
+    let morphs = 0u64
+    for i in 0..m.nodes.len() {
+        let n = m.nodes[i]
+        if n.parent is .Some(p) { if p >= i { return false } }
+        if n.skin is .Some(s) { if s >= m.skins.len() { return false } }
+        if n.first_morph != morphs { return false }
+        let .Some(k) = n.mesh else {
+            if n.skin.is_some() { return false }
+            continue
+        }
+        if k >= m.meshes.len() { return false }
+        morphs += m.meshes[k].morphs.len()
+        if morphs > MAX_NODES { return false }
+        // a skin and a mesh that asks for joints come together or not at all
+        if n.skin is .Some(s) { if !m.meshes[k].knows_joints(m.skins[s].joints.len()) { return false } } else if m.meshes[k].skin.len() > 0 { return false }
+    }
+    if m.morph_count != morphs { return false }
+    for k in m.meshes { if !k.is_whole(m.materials.len()) { return false } }
+    for s in m.skins {
+        if s.joints.len() == 0 || s.joints.len() > MAX_JOINTS || s.inverse_bind.len() != s.joints.len() || s.reach.len() != s.joints.len() { return false }
+        for j in s.joints { if j >= m.nodes.len() { return false } }
+    }
+    for c in m.clips {
+        if !(c.length >= 0.0 && c.length <= MAX_CLIP_SECONDS) { return false }
+        for t in c.tracks { if !m.has_track(c, t) { return false } }
+    }
+    for a in m.materials {
+        for u in [a.base_texture, a.metal_rough_texture, a.normal_texture, a.occlusion_texture, a.emissive_texture] {
+            if u is .Some(v) { if v.texture >= m.textures.len() || v.uv_set > 1 { return false } }
+        }
+    }
+    for t in m.textures { if t.image >= m.images.len() { return false } }
+    for i in m.images { if i.width == 0 || i.height == 0 || i.width > MAX_IMAGE_SIDE || i.height > MAX_IMAGE_SIDE || i.bytes.len() == 0 { return false } }
+    true
+}
+
+priv fn Mesh.is_whole(k: Mesh, materials: u64) -> bool {
+    let n = k.verts.len() / VERT_FLOATS
+    if k.verts.len() % VERT_FLOATS != 0 || n > MAX_VERTICES || k.indices.len() % 3 != 0 || k.indices.len() > MAX_INDICES { return false }
+    if !none_or(k.skin.len(), n * 12) || !none_or(k.tangents.len(), n * 4) || !none_or(k.uv1.len(), n * 2) || !none_or(k.colors.len(), n * 4) { return false }
+    for i in k.indices { if i.to_u64() >= n { return false } }
+    if k.morphs.len() > MAX_MORPHS { return false }
+    for t in k.morphs { if t.positions.len() != n * 3 || t.normals.len() != n * 3 { return false } }
+    for p in k.primitives {
+        if p.index_count % 3 != 0 || !within(p.first_index, p.index_count, k.indices.len()) || !within(p.first_vertex, p.vertex_count, n) { return false }
+        if p.material is .Some(a) { if a >= materials { return false } }
+    }
+    true
+}
+
+/// Whether its vertices ask only for joints that a skin of so many has.
+priv fn Mesh.knows_joints(k: Mesh, many: u64) -> bool {
+    if k.skin.len() == 0 { return false }
+    for v in 0..k.skin.len() / 12 { for j in 0..4u64 { if k.skin[v * 12 + j].to_u64() >= many { return false } } }
+    true
+}
+
+priv fn Model.has_track(m: Model, c: Clip, t: Track) -> bool {
+    if t.node >= m.nodes.len() || t.keys == 0 || !within(t.first_key, t.keys, c.times.len()) { return false }
+    let wide = match t.path { .Move => 3u64, .Scale => 3u64, .Turn => 4u64, .Morph(i) => {
+        let .Some(k) = m.nodes[t.node].mesh else { return false }
+        if i >= m.meshes[k].morphs.len() { return false }
+        1u64
+    } }
+    within(t.first_value, t.keys * wide, c.values.len())
+}

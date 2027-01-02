@@ -1,0 +1,57 @@
+/// Breath for running: it runs out, and comes back.
+///
+///     // in the struct `breath: kit.Breath`, and in `start`: breath: kit.breath(10.0), ten seconds of running
+///     // every step, before the hero's:
+///     let runs = g.breath.step(i.holds(RUN) && want != (kit.Vec3 {}))
+///     g.hero.steer.speed = if runs { 7.9 } else { 5.1 }
+///     // after it, a jump costs a little too:
+///     if g.hero.steer.jumped { g.breath.spend(0.35) }
+///     // in `draw`: g.breath.share() is 1 when full
+///
+/// A full bar takes 4 seconds to refill at the ordinary rate. After running out it fills at half speed until 35% is back.
+namespace kit
+
+@derive(Copy, Eq, Show)
+pub struct Breath {
+    /// Seconds of running when it is full.
+    pub most: f32 = 10.0
+    /// Seconds of running that come back in a second: when there was some left, and when there was none.
+    pub back: f32 = 2.5
+    pub back_empty: f32 = 1.25
+    /// Who had none left can run again from this share on.
+    pub again: f32 = 0.35
+    /// What is left, seconds of running.
+    pub left: f32 = 10.0
+    /// There was none left, and it hasn't come back far enough.
+    pub spent: bool = false
+    /// It ran out in this step: for a gasp.
+    pub ran_out: bool = false
+}
+
+/// Full, for so many seconds of running. Whether it is long or short, it comes back in the same time.
+pub fn breath(seconds: f32) -> Breath {
+    let most = long(seconds)
+    Breath { most, left: most, back: most * 0.25, back_empty: most * 0.125 }
+}
+/// One step. `wants`: somebody holds the key and really goes. Says whether they run.
+pub fn Breath.step(mut b: Breath, wants: bool) -> bool {
+    b.ran_out = false
+    let runs = wants && !b.spent && b.left > 0.0
+    if runs {
+        b.spend(STEP)
+    } else {
+        b.left = (b.left + (if b.spent { b.back_empty } else { b.back }) * STEP).min(b.most)
+        if b.left >= b.most * b.again { b.spent = false }
+    }
+    runs
+}
+/// Something else that costs breath, such as a jump: so many seconds of running at once. It doesn't forbid it. Call it after
+/// `step`.
+pub fn Breath.spend(mut b: Breath, seconds: f32) {
+    if !seconds.is_finite() || seconds <= 0.0 { return }
+    let had = b.left > 0.0
+    b.left = (b.left - long(seconds)).max(0.0)
+    if had && b.left <= 0.0 { b.spent = true ; b.ran_out = true }
+}
+/// How much is left, 0 to 1: `p.words.bar(..)`.
+pub fn Breath.share(b: Breath) -> f32 { if b.most > 0.0 { (b.left / b.most).clamp(0.0, 1.0) } else { 0.0 } }

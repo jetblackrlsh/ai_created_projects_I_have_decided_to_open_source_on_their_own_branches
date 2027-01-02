@@ -1,0 +1,218 @@
+namespace game
+pub struct Play {
+ state:kit.State=.Menu
+ stage:u32=0
+ ticks:u32=0
+ ready:bool=false
+ quick:bool=false
+ hp:u32=3
+ score:u32=0
+ bank:u32=0
+ phase:u32=0
+ wave:u32=0
+ action:u32=0
+ slow:u32=0
+ flash:u32=0
+ clear:u32=0
+ charge:u32=0
+ hits:u32=0
+ x:f32=0.0
+ mark:f32=0.0
+ face:f32=1.0
+ stride:f32=0.0
+ good:bool=false
+}
+fn registered()->kit.About {
+ kit.about("Half a Sword | Blizzard Cut")
+ .model("jet.glb").model("green.glb").model("muse.glb").model("orange.glb").model("beast.glb").model("paw.glb").model("edge.glb").model("broken.glb").model("spire.glb")
+ .loop_file("rush","rush.wav").channel("rush",.Music)
+ .loop_file("giant","giant.wav").channel("giant",.Music)
+ .loop_file("home","home.wav").channel("home",.Music)
+ .sound_file("draw","sword_draw.wav").sound_file("slash","sword_clash.wav").sound_file("wave","shockwave_crack.wav").sound_file("charge","power_up.wav")
+ .sound_file("juice","squirt.wav").sound_file("beam","laser_pulse.wav").sound_file("breakice","ice_crack.wav").sound_file("warp","warp_jump.wav").sound_file("snap","finger_snap.wav").sound_file("hurt","punch_heavy.wav")
+ .sound_file("fight","fight.wav").channel("fight",.Dialogue).sound_file("porta","porta.wav").channel("porta",.Dialogue)
+ .action("begin",["Enter"]).action("arcade",["KeyA"]).action("retry",["KeyR"]).action("title",["KeyT"])
+ .action("left",["ArrowLeft","KeyJ"]).action("right",["ArrowRight","KeyL"]).action("strike",["Space"]).action("boost",["KeyX","ArrowUp"]).touch()
+}
+fn level(k:u32,q:bool,n:u32)->Play {
+ Play {state:.Playing,quick:q,stage:k,score:n,bank:n,x:if k==4 {-5.0} else {0.0}}
+}
+fn cue(mut s:kit.Sound,k:u32){s.play(.Own(k),kit.How {loud:0.72})}
+fn ease(a:f32)->f32 {let x=a.clamp(0.0,1.0) ; x*x*(3.0-2.0*x)}
+fn lose(mut g:Play,mut s:kit.Sound){g.state=.Lost ; g.hp=0 ; cue(mut s,12)}
+fn hurt(mut g:Play,mut s:kit.Sound){
+ g.hp-=1 ; g.flash=25 ; g.slow=5
+ if g.hp==0 {lose(mut g,mut s)} else {cue(mut s,12)}
+}
+fn passed(mut g:Play,mut s:kit.Sound){
+ g.clear=84 ; g.score+=g.hp*100 ; cue(mut s,5)
+}
+fn side(w:u32)->f32 {if w==1 || w==3 || w==4 || w==6 { -1.0 } else {1.0}}
+fn foe(g:Play)->f32 {
+ let a=side(g.wave)
+ let pace=if g.wave==0 {0.032} else {0.048+g.wave.to_f32().min(8.0)*0.004}
+ let advance=pace*g.phase.to_f32() ; a*(5.55-advance+0.40*(advance-2.5).max(0.0))
+}
+fn danger(x:f32,m:f32)->bool {(x-m).abs()<=1.37}
+fn launch(x:f32)->bool {x>= -1.8 && x<=0.5}
+fn aim(g:Play)->f32 {2.0+0.91*(g.phase.to_f32()*0.039).sin()}
+fn fight(mut g:Play,i:kit.Input,mut s:kit.Sound){
+ g.phase+=1
+ let t=g.phase
+ let hit=i.pressed(6)
+ let boost=i.pressed(7)
+ let dx=if i.holds(4) {-1.0f32} else if i.holds(5) {1.0} else {0.0}
+ let k=g.stage
+ if g.flash>0 {g.flash-=1}
+ if g.action>0 {g.action+=1}
+ if k==0 || k==3 || k==5 && g.wave>0 && g.action==0 {
+  g.x=(g.x+dx*0.091).clamp(-4.15,4.15)
+  g.stride+=dx*0.22
+  if dx!=0.0 {g.face=dx}
+ }
+ if k==0 || k==3 {
+  if g.action>25 {g.action=0}
+  let enemy=if k==0 {foe(g)} else {g.mark}
+  if g.action==0 && !g.good {
+   g.face=if enemy<g.x {-1.0} else {1.0}
+   if hit || k==0 && i.holds(6) && (enemy-g.x).abs()<3.37 {g.action=1 ; cue(mut s,3)}
+  }
+  let gap=(enemy-g.x)*g.face
+  if k==0 {
+   if t==1 {cue(mut s,if g.wave==0 {13} else {3})}
+   if !g.good && g.action>=6 && g.action<=12 && gap>= -0.25 && gap<=3.29 {
+    g.mark=enemy ; g.good=true ; g.hits+=1 ; g.score+=if gap<1.85 {350u32} else {200u32}
+    g.flash=34 ; g.slow=5 ; cue(mut s,4)
+   } else if !g.good && (enemy-g.x)*side(g.wave)<=1.21 {
+    g.mark=enemy ; g.good=true ; hurt(mut g,mut s)
+   }
+   if g.good && g.flash==0 {
+    if g.hits>=8 {passed(mut g,mut s)}
+    else {g.wave+=1 ; g.good=false ; g.phase=0 ; g.action=0}
+   }
+  } else {
+   if t==1 {g.mark=g.x ; cue(mut s,6)}
+   if t==62 {
+    cue(mut s,9)
+    if danger(g.x,g.mark) {hurt(mut g,mut s) ; g.good=true}
+   }
+   if t>=63 && t<121 && !g.good && g.action>=6 && g.action<=12 && gap>= -0.25 && gap<=3.29 {
+    g.good=true ; g.hits+=1 ; g.score+=450 ; g.flash=34 ; g.slow=7 ; cue(mut s,4)
+    if g.hits==3 {cue(mut s,9) ; passed(mut g,mut s)}
+   }
+   if t>=154 {g.phase=0 ; g.wave+=1 ; g.good=false}
+  }
+ } else if k==1 {
+  if g.action==0 {
+   if i.holds(6) {
+    if g.charge==0 {cue(mut s,6)}
+    if g.charge<87 {g.charge+=1}
+   } else if g.charge==87 {g.action=1 ; cue(mut s,3)}
+   else {g.charge=0}
+   if t>218 && g.action==0 {lose(mut g,mut s)}
+  } else {
+   if g.action==10 || g.action==23 || g.action==36 {
+    g.hits+=10 ; g.score+=1000 ; g.slow=4 ; g.flash=16 ; cue(mut s,5)
+   }
+   if g.action==52 {passed(mut g,mut s)}
+  }
+ } else if k==2 {
+  if g.action==0 {
+   if g.wave==0 && hit {g.wave=1 ; cue(mut s,7)}
+   else if g.wave==1 && boost {g.wave=2 ; cue(mut s,8)}
+   else if g.wave==2 && i.holds(6) {
+    if g.charge==0 {cue(mut s,6)}
+    g.charge+=1
+    if g.charge==60 {g.action=1 ; cue(mut s,10)}
+   }
+   if t>342 && g.action==0 {lose(mut g,mut s)}
+  } else {
+   if g.action%6==0 {g.hits+=1 ; g.score+=150 ; cue(mut s,8)}
+   if g.action==96 {passed(mut g,mut s)}
+  }
+ } else if k==4 {
+  if g.action==0 {
+   g.x+=dx*0.056 ; g.x=g.x.clamp(-5.0,1.0) ; g.stride+=dx*0.18
+   if i.holds(7) && launch(g.x) && dx>0.0 {g.action=1 ; g.mark=g.x ; cue(mut s,10)}
+   else if g.x>0.5 || t>360 {lose(mut g,mut s)}
+  } else {
+   if g.action>=16 && g.action<=84 && i.holds(6) && !g.good {g.good=true ; cue(mut s,8)}
+   if g.action==85 && !g.good {lose(mut g,mut s)}
+   if g.action==110 {g.hits=1 ; g.slow=10 ; g.score+=2400 ; passed(mut g,mut s)}
+  }
+ } else {
+  if g.wave==0 && boost {g.wave=1 ; cue(mut s,14)}
+  else if g.wave==1 && g.x<= -2.6 && hit {g.wave=2 ; g.face=1.0 ; cue(mut s,11)}
+  else if g.wave==2 && g.action==0 && hit {g.action=1 ; g.mark=g.x ; cue(mut s,3)}
+  if g.action==43 {
+   if (aim(g)-2.0).abs()<0.58 {g.good=true ; g.score+=1000 ; cue(mut s,10) ; passed(mut g,mut s)}
+   else {g.wave=1 ; g.action=0 ; cue(mut s,7)}
+  }
+ }
+}
+impl kit.Game for Play {
+ fn about()->kit.About {registered()}
+ fn meshes(_level:u32)->Vec<kit.Mesh> {[kit.ball_mesh(12)]}
+ fn start(_seed:u64,_level:u32)->Self {Play {}}
+ fn state(g:Self)->kit.State {g.state}
+ fn numbers(g:Self,mut n:kit.Numbers) {
+  n.count("level",g.stage.to_i64()+1)
+  n.count("slow",g.slow.to_i64())
+  n.count("flash",g.flash.to_i64())
+  n.count("phase",g.phase.to_i64())
+  n.count("wave",g.wave.to_i64())
+  n.count("score",g.score.to_i64())
+  n.count("hp",g.hp.to_i64())
+  n.number("x",g.x) ; n.number("mark",g.mark) ; n.flag("good",g.good)
+  n.count("charge",g.charge.to_i64())
+  n.count("hits",g.hits.to_i64())
+  n.count("action",g.action.to_i64())
+  n.count("clear",g.clear.to_i64())
+  n.flag("ready",g.ready)
+  n.count("reel",if g.quick {0i64} else if g.state==.Won {7i64} else if g.ready {g.stage.to_i64()+1} else {0i64})
+ }
+ fn step(mut g:Self,i:kit.Input,mut s:kit.Sound){
+  if i.pressed(3) {g=Play {} ; return}
+  if g.state==.Menu || g.state==.Won {
+   g.ticks+=1
+   if i.pressed(0) || i.pressed(1) {g=Play {state:.Playing,ready:true,quick:i.pressed(1)}}
+   return
+  }
+  if i.pressed(2) || (g.state==.Lost || g.ready) && i.pressed(0) {g=level(g.stage,g.quick,g.bank) ; return}
+  if g.state==.Lost {return}
+  g.ticks+=1
+  if g.ready {return}
+  s.hold(.Own(if g.stage<3 {0u32} else if g.stage==5 {2u32} else {1u32}),kit.How {loud:0.38})
+  if g.slow>0 {g.slow-=1 ; return}
+  if g.clear>0 {
+   g.clear-=1 ; if g.flash>0 {g.flash-=1}
+   if g.clear==0 {
+    if g.stage==5 {g.state=.Won}
+    else {g=level(g.stage+1,g.quick,g.score) ; g.ready=true}
+   }
+   return
+  }
+  fight(mut g,i,mut s)
+ }
+ fn auto(g:Self)->Option<kit.Moves>{
+  let held:u32=0
+  if g.state==.Menu || g.ready && g.ticks>=48 {held=kit.holding([0])}
+  else if !g.ready && g.clear==0 && g.slow==0 {
+   if g.stage==0 && !g.good && foe(g).abs()<3.04 {held=kit.holding([6])}
+   if g.stage==1 && g.phase<120 {held=kit.holding([6])}
+   if g.stage==2 {if g.phase==31 || g.phase>100 {held=kit.holding([6])} else if g.phase==66 {held=kit.holding([7])}}
+   if g.stage==3 {
+    if g.phase>2 && g.phase<29 {held=if g.mark>=0.0 {kit.holding([4])} else {kit.holding([5])}}
+    if g.phase==70 {held=kit.holding([6])}
+   }
+   if g.stage==4 {held=if g.action==0 {if launch(g.x) {kit.holding([5,7])} else {kit.holding([5])}} else if g.action==42 {kit.holding([6])} else {0u32}}
+   if g.stage==5 {
+    if g.phase==15 {held=kit.holding([7])}
+    if g.wave==1 {held=if g.x> -2.9 {kit.holding([4])} else {kit.holding([6])}}
+    if g.wave==2 && g.phase%161==119 {held=kit.holding([6])}
+   }
+  }
+  .Some(kit.Moves {held})
+ }
+ fn draw(g:Self,mut p:kit.Picture){scene(g,mut p) ; hud(g,mut p.words)}
+}

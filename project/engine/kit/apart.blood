@@ -1,0 +1,128 @@
+/// Whether two solids touch that are turned any way: `Solid.touches` asks here for what doesn't stand upright.
+///
+/// All of them are convex. So is what is left when every point of one is taken from every point of the other, and the two touch if
+/// that holds the zero. It is closed in on from outside with at most four of its farthest points (the way of Gilbert, Johnson and
+/// Keerthi). A no always comes with a plane that has one solid on each side.
+namespace kit
+
+/// In f64: what is taken from each other here is nearly equal.
+@derive(Copy, Eq)
+priv struct Far { x: f64 = 0.0, y: f64 = 0.0, z: f64 = 0.0 }
+priv fn far_of(v: Vec3) -> Far { Far { x: v.x.to_f64(), y: v.y.to_f64(), z: v.z.to_f64() } }
+priv fn Far.plus(a: Far, b: Far) -> Far { Far { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z } }
+priv fn Far.minus(a: Far, b: Far) -> Far { Far { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
+priv fn Far.times(a: Far, k: f64) -> Far { Far { x: a.x * k, y: a.y * k, z: a.z * k } }
+priv fn Far.dot(a: Far, b: Far) -> f64 { a.x * b.x + a.y * b.y + a.z * b.z }
+priv fn Far.cross(a: Far, b: Far) -> Far { Far { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x } }
+priv fn Far.unit(a: Far) -> Far { let l = a.dot(a).sqrt() ; if l > 0.0 { a.times(1.0 / l) } else { a } }
+
+/// A solid with its own axes in the world, relative to its middle.
+@derive(Copy)
+priv struct Stand { form: Form, x: Far, y: Far, z: Far }
+priv fn stand(s: Solid) -> Stand {
+    Stand { form: s.form, x: far_of(shows(s, RIGHT)).unit(), y: far_of(shows(s, UP)).unit(), z: far_of(shows(s, vec3(0.0, 0.0, 1.0))).unit() }
+}
+/// Its farthest point that way.
+priv fn Stand.farthest(s: Stand, way: Far) -> Far {
+    match s.form {
+        // never asked: `touches` knows balls itself
+        .Ball { .. } => Far {}
+        .Block { half } => reach(s.x, way, half.x).plus(reach(s.y, way, half.y)).plus(reach(s.z, way, half.z))
+        .Capsule { half, .. } => reach(s.y, way, half)
+        .Cylinder { radius, half } => {
+            let out = s.y.cross(way).cross(s.y).unit()
+            reach(s.y, way, half).plus(out.times(radius.to_f64()))
+        }
+    }
+}
+priv fn reach(axis: Far, way: Far, half: f32) -> Far { axis.times(if way.dot(axis) < 0.0 { -half.to_f64() } else { half.to_f64() }) }
+
+priv fn Solid.is_real(s: Solid) -> bool {
+    let sizes = match s.form {
+        .Ball { radius } => radius
+        .Block { half } => half.x + half.y + half.z
+        .Capsule { radius, half } => radius + half
+        .Cylinder { radius, half } => radius + half
+    }
+    s.middle.is_finite() && s.yaw.is_finite() && sizes.is_finite() && solid_turn(s.turn).w.is_finite()
+}
+
+/// Only the segment between the ends takes part above. Each radius closes that much of the gap.
+priv fn padding(s: Solid) -> f64 { if s.form is .Capsule { radius, .. } { radius.to_f64() } else { 0.0 } }
+
+priv fn tilted_touch(one: Solid, other: Solid) -> bool {
+    if !one.is_real() || !other.is_real() { return false }
+    let (a, b) = (stand(one), stand(other))
+    let near = ON_IT.to_f64() + (padding(one) + padding(other))
+    // the spot of the difference that is nearest to zero, as far as is known, and the points it lies between
+    let delta = far_of(one.middle).minus(far_of(other.middle))
+    let v = delta
+    if v == (Far {}) { return true }
+    let held: Vec<Far> = []
+    for _ in 0..64u32 {
+        let long = v.dot(v).sqrt()
+        if long <= near { return true }
+        let back = v.times(-1.0)
+        let w = delta.plus(a.farthest(back).minus(b.farthest(v)))
+        // nothing of the difference lies nearer along v than w does: that is the plane between the two
+        if v.dot(w) > near * long { return false }
+        held.push(w)
+        if held.len() == 4 && holds_zero(held) { return true }
+        v = nearest_to_zero(mut held)
+    }
+    // no plane after so many rounds: they graze each other
+    true
+}
+
+/// Whether zero lies in a body of four corners.
+priv fn holds_zero(p: [Far]) -> bool {
+    for (a, b, c, d) in [(p[0], p[1], p[2], p[3]), (p[0], p[1], p[3], p[2]), (p[0], p[2], p[3], p[1]), (p[1], p[2], p[3], p[0])] {
+        let n = b.minus(a).cross(c.minus(a))
+        // zero and the fourth corner on the same side of each face; a body without room holds nothing
+        if !(n.dot(a.times(-1.0)) * n.dot(d.minus(a)) > 0.0) { return false }
+    }
+    true
+}
+
+/// The spot between the points that is nearest to zero. Those that it doesn't lie between are left out.
+priv fn nearest_to_zero(mut held: Vec<Far>) -> Far {
+    if held.len() == 1 { return held[0] }
+    if held.len() == 2 {
+        let (spot, kept) = on_line(held[0], held[1])
+        held = kept
+        return spot
+    }
+    if held.len() == 3 {
+        let (spot, kept) = on_face(held[0], held[1], held[2])
+        held = kept
+        return spot
+    }
+    let (best, kept) = on_face(held[0], held[1], held[2])
+    for (a, b, c) in [(held[0], held[1], held[3]), (held[0], held[2], held[3]), (held[1], held[2], held[3])] {
+        let (spot, its) = on_face(a, b, c)
+        if spot.dot(spot) < best.dot(best) { best = spot ; kept = its }
+    }
+    held = kept
+    best
+}
+priv fn on_line(a: Far, b: Far) -> (Far, Vec<Far>) {
+    let ab = b.minus(a)
+    let k = -a.dot(ab) / ab.dot(ab)
+    if !(k > 0.0) { return (a, [a]) }
+    if k >= 1.0 { return (b, [b]) }
+    (a.plus(ab.times(k)), [a, b])
+}
+priv fn on_face(a: Far, b: Far, c: Far) -> (Far, Vec<Far>) {
+    let n = b.minus(a).cross(c.minus(a))
+    let long = n.dot(n)
+    // inside of all three sides: straight below zero
+    if long > 0.0 && n.dot(b.minus(a).cross(a.times(-1.0))) >= 0.0 && n.dot(c.minus(b).cross(b.times(-1.0))) >= 0.0 && n.dot(a.minus(c).cross(c.times(-1.0))) >= 0.0 {
+        return (n.times(n.dot(a) / long), [a, b, c])
+    }
+    let (best, kept) = on_line(a, b)
+    for (p, q) in [(b, c), (a, c)] {
+        let (spot, its) = on_line(p, q)
+        if spot.dot(spot) < best.dot(best) { best = spot ; kept = its }
+    }
+    (best, kept)
+}

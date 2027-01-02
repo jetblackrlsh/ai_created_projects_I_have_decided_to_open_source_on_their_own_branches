@@ -1,0 +1,13 @@
+hold arcade 1
+wait 3
+hold begin 1
+wait 540
+expect state = lost
+expect hp = 0
+hold retry 1
+expect hp = 3
+expect state = playing
+wait 85
+hold strike 1
+wait 13
+expect hits = 1

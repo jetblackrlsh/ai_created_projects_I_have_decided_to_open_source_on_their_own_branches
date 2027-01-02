@@ -1,0 +1,61 @@
+/// A cutout needs the same holes in the light, normals, reflections and both kinds of shadows.
+/// Only its pipelines fetch the extra pair of numbers at each corner.
+namespace plain
+
+priv const CUT_SHADERS: u32 = 320
+priv const CUT: u32 = 340
+priv const CUT_BOTH: u32 = 360
+
+fn cut_slot() -> render.VertexSlot { render.VertexSlot { stride: 8, per_instance: false, attrs: [(15, 0, .F32x2)] } }
+
+fn cut_of(m: model.Model, material: Option<u64>) -> Option<(f32, f32)> {
+    let .Some(i) = material else { return .None }
+    let s = m.materials[i]
+    match s.alpha {
+        .Mask { cutoff } => .Some((s.base_color[3].clamp(0.0, 1.0), if cutoff.is_finite() { cutoff.max(0.0) } else { 0.5 }))
+        _ => .None
+    }
+}
+fn cut_corner(mut b: std.bytes.Bytes, mesh: model.Mesh, v: u64, cut: (f32, f32)) {
+    let alpha = if mesh.colors.is_empty() { 1.0f32 } else { mesh.colors[v * 4 + 3] }
+    b.push_u32_le((alpha * cut.0).to_bits())
+    b.push_u32_le(cut.1.to_bits())
+}
+fn Painter.cut_buffer(mut p: Painter, bytes: [u8]) -> Option<u32> {
+    if bytes.is_empty() { return .None }
+    let id = p.next
+    p.next += 1
+    p.out.buffer(id, bytes.len(), render.VERTEX)
+    p.out.write_buffer(id, 0, bytes)
+    .Some(id)
+}
+
+/// Keep the ordinary shaders free of the mask test. The cutout shaders share their positions and light.
+fn cut_shader(code: str, form: bool) -> str {
+    let input = "@location(15) cut: vec2f,"
+    let check = if form { "if (textureSample(color_picture, pictures, p.mask.xy).a * p.mask.z < p.mask.w) { discard; }" } else { "if (paint.a * p.mask.z < p.mask.w) { return vec4f(0.0, 0.0, 0.0, -1.0); }" }
+    let layout = if form { "@group(1) @binding(0) var color_picture: texture_2d<f32>; @group(1) @binding(4) var pictures: sampler;" } else { "" }
+    let body = code.replace("// mask varying", "@location(13) mask: vec4f,").replace("// mask input", input).replace("// mask corner", "out.mask = vec4f(uv, cut);").replace("// mask test", check)
+    "$layout$body"
+}
+
+fn Painter.cut_pipelines(mut p: Painter, corner: render.VertexSlot, thing: render.VertexSlot) {
+    p.out.shader(CUT_SHADERS + THING, "$FRAME_WGSL$WIND_WGSL${sun.WGSL}$AIR_WGSL$STUFF_WGSL$LAID_WGSL${cut_shader(THING_WGSL, false)}")
+    p.out.shader(CUT_SHADERS + FORM, "$FRAME_WGSL$WIND_WGSL${lens.NORMAL_WGSL}${cut_shader(open_form(), true)}")
+    p.out.shader(CUT_SHADERS + SHADE, "$FRAME_WGSL$WIND_WGSL${sun.CAST_WGSL}$CUT_SHADOW_WGSL")
+    p.out.shader(CUT_SHADERS + LAMP_SHADE, "$FRAME_WGSL$WIND_WGSL$LAMP_CAST_WGSL$CUT_SHADOW_WGSL")
+    let slots: Vec<render.VertexSlot> = [corner.clone(), thing.clone(), cut_slot()]
+    let before = p.seen.is_some()
+    for pass in [THING, THING_ALONE, FORM] {
+        if pass == FORM && !before { continue }
+        let layouts: Vec<u32> = if pass == FORM { [FRAME_LAYOUT, SURFACE_LAYOUT] } else { [FRAME_LAYOUT, p.light.layout(), SURFACE_LAYOUT, SEEN_LAYOUT] }
+        let equal = before && pass == THING
+        let spec = render.Pipeline { shader: CUT_SHADERS + if pass == FORM { FORM } else { THING }, layouts, slots: slots.clone(), targets: [.Rgba16Float], depth: .Some(if equal { .GreaterEqual } else { .Greater }), depth_write: !equal }
+        p.out.pipeline(CUT + pass, spec)
+        spec.cull = 0
+        p.out.pipeline(CUT_BOTH + pass, spec)
+    }
+    for pass in [SHADE, LAMP_SHADE] {
+        p.out.pipeline(CUT + pass, render.Pipeline { shader: CUT_SHADERS + pass, layouts: [FRAME_LAYOUT, if pass == SHADE { p.light.cast_layout() } else { FRAME_LAYOUT }, SURFACE_LAYOUT], slots: slots.clone(), depth: .Some(.Less), depth_bias: 2, cull: 0 })
+    }
+}

@@ -1,0 +1,118 @@
+/// Seeing, hearing and remembering, for whoever looks for somebody.
+///
+///     let eyes = kit.Eyes { far: 15.0 }                        // 110 degrees wide
+///     let seen = eyes.sees(guard.at, guard.yaw, kit.prey(hero.at), level)
+///     let heard = kit.Noise { at: stone, loud: 8.0 }.reaches(guard.at, level)
+///     // every step: how sure it is, and where it last knew of somebody
+///     memory.step(if seen { .Some(hero.at) } else { .None })  // keep a kit.Memory {} in the game
+///     if heard { memory.told(stone, .Sound) }
+///     match memory.level() { .Aware => .., .Alert => .., .Unaware => .. }
+namespace kit
+
+/// Who is looked for: its feet, and how high it is.
+@derive(Copy, Eq, Show)
+pub struct Prey {
+    pub at: Vec3
+    pub high: f32 = 1.7
+}
+pub fn prey(at: Vec3) -> Prey { Prey { at } }
+
+@derive(Copy, Eq, Show)
+pub struct Eyes {
+    /// How far they see, metres.
+    pub far: f32 = 12.0
+    /// The whole angle of the view, radians. At a full turn it sees all around.
+    pub wide: f32 = 1.92
+    /// Nearer than this somebody is noticed from behind, too, metres.
+    pub close: f32 = 1.5
+    /// How high above its feet they are.
+    pub high: f32 = 1.5
+}
+
+/// Whether they see somebody from here: near enough, inside the view, and its head or its middle not behind a solid.
+/// `at` are the feet, `yaw` is where it looks. The view is judged from above, so nobody hides by standing higher.
+pub fn Eyes.sees(e: Eyes, at: Vec3, yaw: f32, who: Prey, solids: [Solid]) -> bool {
+    let to = who.at.minus(at)
+    if !(to.length() <= e.far) { return false }
+    let flat = to.level()
+    if !(flat.length() <= e.close) {
+        // asked so that a number that is none sees nobody
+        if !yaw.is_finite() || !(e.wide > 0.0) { return false }
+        if e.wide < std.f32.TAU && !(flat.unit().dot(way_of(yaw, 0.0)) >= (e.wide * 0.5).cos()) { return false }
+    }
+    let from = at.plus(UP.times(e.high))
+    can_see(from, who.at.plus(UP.times(who.high * 0.9)), solids) || can_see(from, who.at.plus(UP.times(who.high * 0.5)), solids)
+}
+
+/// A noise of this step: a step on gravel, a stone that falls, a shot.
+@derive(Copy, Eq, Show)
+pub struct Noise {
+    pub at: Vec3
+    /// How far one hears it in the open, metres. Behind something solid half as far.
+    pub loud: f32
+}
+/// Whether somebody whose feet are here hears it.
+pub fn Noise.reaches(n: Noise, at: Vec3, solids: [Solid]) -> bool {
+    let ear = at.plus(UP.times(1.5))
+    let far = ear.far_from(n.at)
+    far <= n.loud * 0.5 || (far <= n.loud && can_see(n.at.plus(UP.times(0.1)), ear, solids))
+}
+
+@derive(Copy, Eq, Show)
+pub enum Awareness {
+    Unaware
+    /// It has noticed something, and isn't sure.
+    Alert
+    Aware
+}
+@derive(Copy, Eq, Show)
+pub enum Source {
+    Sight
+    Sound
+    /// Another one said so, or the game.
+    Told
+}
+
+/// How sure somebody is that there is somebody, and where.
+@derive(Copy, Eq, Show)
+pub struct Memory {
+    /// How much surer it gets in a second of seeing, and how much less sure in one without. At 1 it is aware.
+    pub gain: f32 = 2.5
+    pub fades: f32 = 0.5
+    /// From here on it is alert.
+    pub alert_at: f32 = 0.35
+    /// 0 to 1.
+    pub sure: f32 = 0.0
+    /// The place where it last knew of somebody. None: it knows of nobody, or has forgotten.
+    pub last: Option<Vec3> = .None
+    pub by: Option<Source> = .None
+    /// So many steps ago it last saw somebody.
+    pub unseen: u32 = LONG_AGO
+    /// Told since the last step: it stays sure for that one, or nobody would ever find it aware.
+    priv fresh: bool = false
+}
+
+/// One step: where it sees somebody now, or that it sees nobody.
+pub fn Memory.step(mut m: Memory, seen: Option<Vec3>) {
+    if seen is .Some(at) {
+        m.sure = std.f32.clamp(m.sure + m.gain * STEP, 0.0, 1.0)
+        m.last = .Some(at)
+        m.by = .Some(.Sight)
+        m.unseen = 0
+        m.fresh = false
+        return
+    }
+    m.unseen = later(m.unseen)
+    if m.fresh { m.fresh = false ; return }
+    m.sure = std.f32.clamp(m.sure - m.fades * STEP, 0.0, 1.0)
+    if m.sure == 0.0 { m.last = .None ; m.by = .None }
+}
+/// Makes it aware at once: it heard something there, or was told.
+pub fn Memory.told(mut m: Memory, at: Vec3, by: Source) {
+    m.sure = 1.0
+    m.last = .Some(at)
+    m.by = .Some(by)
+    m.fresh = true
+}
+pub fn Memory.forget(mut m: Memory) { m.sure = 0.0 ; m.last = .None ; m.by = .None ; m.unseen = LONG_AGO ; m.fresh = false }
+pub fn Memory.level(m: Memory) -> Awareness { if m.sure >= 1.0 { .Aware } else if m.sure >= m.alert_at { .Alert } else { .Unaware } }

@@ -1,0 +1,4 @@
+Jet brings his headache into a lucid dream. Ice might help. Enter the ice field where a lone Yeti blocks the way. Move into range and cut before its claw lands. Fight the pack on either side while the team guards the rear. A hit costs health and breaks the flawless bonus. Retry restores the chapter checkpoint.
+When three ranks charge, hold for the amethyst wave and release before contact. Thirty separate launches open space. Then combine juice, starlight and Lucid Light into spinning beams before the ring closes.
+Mother swats Orange into the ice. Bait a marked fist, step clear and slash the grounded wrist. The third counter breaks the blade. Run to the jump mark, launch into Muse's boost and call Green Jet to drill through her. Missing the jump or the light retries the run.
+Summon Porta, reach the tree and throw fresh fruit into Orange's soul. A missed toss returns to the tree. Reunion, the headache gone, warmth in Hell and creative wins with Dad close the story.

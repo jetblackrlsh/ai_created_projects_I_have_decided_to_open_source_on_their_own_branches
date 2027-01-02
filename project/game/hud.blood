@@ -1,0 +1,54 @@
+namespace game
+fn hud(g:Play,mut w:kit.Words){
+ let ink=kit.rgb(0x0C1024)
+ let gold=kit.rgb(0xFFC555)
+ let red=kit.rgb(0xC11E4C)
+ let white=kit.rgb(0xFFF9ED)
+ let ice=kit.rgb(0x63F4EC)
+ let n=g.stage
+ let score=g.score
+ let hp=g.hp
+ let h=g.hits
+ let title=if n==0 {"AMETHYST"} else if n==1 {"ONE SWING"} else if n==2 {"DISCO BALL"} else if n==3 {"MOTHER OF ALL YETIS"} else if n==4 {"HALF A SWORD"} else {"A NEW ORANGE"}
+ let info=if n==0 {"Jet came for the cold. Eight Yetis close in."} else if n==1 {"Thirty more. Make a single cut count."} else if n==2 {"Juice the blade, then add both lights."} else if n==3 {"She crushed Orange! Bait her fist."} else if n==4 {"Blade broken. Jump into Muse's beam."} else {"Orange needs a body. Fetch fresh fruit."}
+ let control=if n==0 {"ARROWS MOVE    SPACE CUT IN RING"} else if n==1 {"HOLD SPACE TO FULL    RELEASE"} else if n==2 {"SPACE   /   X   /   HOLD SPACE"} else if n==3 {"MOVE OFF RED    SPACE COUNTER"} else if n==4 {"RIGHT + X ON MINT    SPACE IN AIR"} else {"X TREE    LEFT    SPACE PICK / THROW"}
+ if g.state==.Menu || g.state==.Won {
+  let win=g.state==.Won
+  w.box(.Top,0.0,3.0,49.0,4.7,0.0,red)
+  w.text(.Top,0.0,3.78,2.7,white,if win {"B A C K   I N   H E L L"} else {"O R C    /    B L O O D"})
+  let big=if win {"CREATIVE WINS"} else {"HALF A SWORD"}
+  w.text(.Top,0.0,9.4,8.0,ink,big)
+  w.text(.Top,0.0,8.7,8.0,gold,big)
+  w.box(.Top,0.0,18.0,78.0,5.1,0.0,ink)
+  w.text(.Top,0.0,18.8,2.95,white,if win {"${score}  /  FRIENDS BACK. PAIN GONE."} else {"D R E A M   A N I M E   /   B L I Z Z A R D"})
+  w.box(.Top,0.0,76.0,75.0,7.1,0.0,ink)
+  w.text(.Top,0.0,77.3,3.48,ice,"ENTER   STORY      /      A   ARCADE")
+  return
+ }
+ if g.ready || g.state==.Lost {
+  let lost=g.state==.Lost
+  w.box(.Top,0.0,4.0,93.0,15.0,0.0,ink)
+  w.text(.Top,0.0,5.4,2.54,ice,if lost {"DREAM INTERRUPTED"} else {"CHAPTER 0${n+1}    /    06"})
+  w.text(.Top,0.0,10.0,4.7,gold,title)
+  w.box(.Top,0.0,63.0,96.0,20.0,0.0,ink)
+  w.text(.Top,0.0,64.9,3.02,white,info)
+  w.text(.Top,0.0,70.5,3.21,ice,control)
+  w.text(.Top,0.0,76.3,3.7,gold,if lost {"ENTER   /   RETRY"} else {"ENTER   /   PLAY"})
+  return
+ }
+ let gauge=if n==0 {h.to_f32()/8.0} else if n==1 {g.charge.to_f32()/87.0} else if n==2 {g.charge.to_f32()/60.0} else if n==3 {h.to_f32()/3.0} else if n==4 {(g.x+5.0)/5.5} else {g.wave.to_f32()/2.0}
+ let counter=if n==0 {"${h}/8"} else if n==1 {"${h}/30"} else if n==2 {"${h}/16"} else if n==3 {"${h}/3"} else if n==4 {"DRILL"} else {"SOUL"}
+ w.box(.Top,0.0,2.0,86.0,10.5,0.0,ink)
+ w.text(.Top,0.0,3.0,3.21,white,"JET   ${hp} HP     /     ${score}     /     ${counter}")
+ w.bar(.Top,0.0,8.2,78.0,2.18,gauge.clamp(0.0,1.0),ice)
+ let cue=if g.clear>0 {if n==0 {"PASSAGE CLEAR"} else if n==1 {"ONE CUT   /   30 DOWN"} else if n==2 {"DISCO BALL!"} else if n==3 {"THE BLADE SNAPPED!"} else if n==4 {"LUCID DRILL!"} else {"WELCOME BACK!"}} else if n==0 {
+ if g.good {if g.flash>25 {"CUT!"} else {"NEXT WAVE"}} else if (foe(g)-g.x).abs()<3.56 {"SPACE   /   SLASH!"} else if side(g.wave)<0.0 {"LEFT   /   GET IN RANGE"} else {"RIGHT   /   GET IN RANGE"}
+ } else if n==1 {if g.action>0 {"SHATTER"} else if g.charge>=87 {"RELEASE!"} else {"HOLD SPACE   /   CHARGE"}}
+ else if n==2 {if g.action>0 {"REFRACTION"} else if g.wave==0 {"SPACE   /   JUICE"} else if g.wave==1 {"X   /   STARLIGHT"} else {"HOLD SPACE  /  LUCID LIGHT"}}
+ else if n==3 {if g.good {"RESET YOUR STANCE"} else if g.phase<62 {if danger(g.x,g.mark) {"MOVE OFF RED!"} else {"HOLD CLEAR"}} else if g.phase<121 {"SPACE   /   HIT THE FIST!"} else {"GET READY"}}
+ else if n==4 {if g.good {"LIGHT RESTORED"} else if g.action>0 {"SPACE   /   LUCID LIGHT"} else if launch(g.x) {"RIGHT + X   /   JUMP!"} else {"HOLD RIGHT   /   RUN"}}
+ else if g.wave==0 {"X   /   PORTA"} else if g.wave==1 {if g.x<= -2.6 {"SPACE   /   PICK"} else {"LEFT   /   REACH TREE"}} else if g.action>0 {"CATCH!"} else if (g.phase.to_f32()*0.039).sin().abs()>0.82 {"SPACE   /   THROW!"} else {"WAIT FOR THROW"}
+ let hot=g.clear>0 || n==1 && g.charge==87 || n==4 && launch(g.x) || n==5 && g.wave==2 && (g.phase.to_f32()*0.039).sin().abs()>0.82
+ w.box(.Top,0.0,74.0,78.0,7.86,0.0,if hot {gold} else {ink})
+ w.text(.Top,0.0,75.44,3.76,if hot {ink} else {ice},cue)
+}

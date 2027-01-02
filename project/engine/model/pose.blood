@@ -1,0 +1,329 @@
+/// Posing: clips are sampled and mixed into a `Pose`, a pose becomes model-space placements, and
+/// those become the joint palette the vertex shader reads. Sampling and mixing follow Godot 4.7.2
+/// (Animation::_interpolate, AnimationMixer::_blend_process).
+namespace model
+
+pub struct Pose {
+    /// One per node, relative to its parent.
+    pub local: Vec<Trs>
+    pub morphs: Vec<f32>
+}
+
+pub fn Model.rest_pose(m: Model) -> Pose {
+    let morphs: Vec<f32> = Vec.with_capacity(m.morph_count)
+    for n in m.nodes { if n.mesh is .Some(i) { for t in m.meshes[i].morphs { morphs.push(t.weight) } } }
+    Pose { local: [n.rest for n in m.nodes], morphs }
+}
+
+/// Takes the pose `share` of the way from one to another of the same model.
+pub fn Pose.between(mut p: Pose, from: Pose, to: Pose, share: f32) {
+    for i in 0..p.local.len() {
+        let (a, b) = (from.local[i], to.local[i])
+        p.local[i] = if share <= 0.0 { a } else if share >= 1.0 { b } else { Trs { move_by: a.move_by.lerp(b.move_by, share), turn: a.turn.slerp(b.turn, share), scale: a.scale.lerp(b.scale, share) } }
+    }
+    for i in 0..p.morphs.len() { p.morphs[i] = if share <= 0.0 { from.morphs[i] } else { from.morphs[i] + (to.morphs[i] - from.morphs[i]) * share } }
+}
+
+// --- sampling ---
+
+/// The last key at or before `t`, or -1. A key within a hundredth of a millisecond counts as
+/// reached.
+priv fn find_key(times: [f32], t: f64) -> i64 {
+    let (low, high) = (0i64, times.len().to_i64() - 1)
+    let middle = 0i64
+    while low <= high {
+        middle = (low + high) / 2
+        let at: f64 = times[middle.to_u64()].to_f64()
+        if near_time(t, at) { return middle }
+        if t < at { high = middle - 1 } else { low = middle + 1 }
+    }
+    if times[middle.to_u64()].to_f64() > t { middle - 1 } else { middle }
+}
+
+/// The two keys around `t`, and how far it is from the first to the second. If it `loops`, the last key leads on to the first.
+priv fn Clip.spot(c: Clip, track: Track, t: f64, loops: bool) -> (u64, u64, f32) {
+    let last = track.keys - 1
+    if last == 0 { return (0, 0, 0.0) }
+    let times = c.times[track.first_key..track.first_key + track.keys]
+    let found = find_key(times, t)
+    let i = std.num.max(found, 0).to_u64()
+    if found >= 0 && i < last {
+        let gap = (times[i + 1].to_f64() - times[i].to_f64()).to_f32()
+        return (i, i + 1, if gap.abs() < EPSILON { 0.0 } else { (t - times[i].to_f64()).to_f32() / gap })
+    }
+    if !loops { return (i, i, 0.0) }
+    let tail: f32 = std.num.max((c.length - times[last].to_f64()).to_f32(), 0.0)
+    let gap: f32 = tail + times[0]
+    let from: f32 = if found < 0 { (tail.to_f64() + t).to_f32() } else { (t - times[last].to_f64()).to_f32() }
+    (last, 0, if gap.abs() < EPSILON { 0.0 } else { from / gap })
+}
+
+/// Where the clip is after `t` seconds: a repeating one starts over, others hold their end.
+pub fn Clip.wrap(c: Clip, t: f64) -> f64 { c.wrap_as(t, c.loops) }
+/// The same for who knows better than the clip whether it repeats.
+pub fn Clip.wrap_as(c: Clip, t: f64, loops: bool) -> f64 {
+    if c.length <= 0.0 || !t.is_finite() { return 0.0 }
+    if !loops { return std.num.clamp(t, 0.0, c.length) }
+    let r: f64 = t - (t / c.length).floor() * c.length
+    if r >= c.length || r < 0.0 { 0.0 } else { r }
+}
+
+priv fn Clip.vec3(c: Clip, track: Track, t: f64, loops: bool) -> Vec3 {
+    let (i, next, part) = c.spot(track, t, loops)
+    let a = vec_at(c.values, track.first_value + i * 3)
+    if track.step { a } else { a.lerp(vec_at(c.values, track.first_value + next * 3), part) }
+}
+
+priv fn Clip.quat(c: Clip, track: Track, t: f64, loops: bool) -> Quat {
+    let (i, next, part) = c.spot(track, t, loops)
+    let a = quat_at(c.values, track.first_value + i * 4)
+    if track.step { a } else { a.slerp(quat_at(c.values, track.first_value + next * 4), part) }
+}
+
+/// How a clip turns one node at `t`, relative to its parent, or `.None` when it leaves it alone.
+pub fn Model.turn_at(m: Model, clip: u64, node: u64, t: f64) -> Option<Quat> {
+    let c = m.clips[clip]
+    for track in c.tracks { if track.node == node && track.path == .Turn { return .Some(c.quat(track, c.wrap(t), c.loops)) } }
+    .None
+}
+
+priv fn Clip.number(c: Clip, track: Track, t: f64, loops: bool) -> f32 {
+    let (i, next, part) = c.spot(track, t, loops)
+    let a = c.values[track.first_value + i]
+    if track.step { a } else { a + (c.values[track.first_value + next] - a) * part }
+}
+
+// --- mixing ---
+
+@derive(Copy)
+priv struct Layer { clip: u64, time: f64, loops: bool }
+
+/// The clips that make up one pose, each with a weight per node. Fill it anew every frame:
+/// `clear`, `add` the clips, then combine them with `over`, and `apply`.
+///
+///     mix.clear(m)
+///     let gait = mix.add(m, walk, t0, 1.0)
+///     mix.over(gait, mix.add(m, run, t1, 1.0), 0.35, [])         // 35 % run
+///     mix.over(gait, mix.add(m, carry, t2, 1.0), w, upper_body)  // the arms of `carry`
+///     mix.apply(m, .Sum, mut pose)
+pub struct Mixer { priv layers: Vec<Layer>, priv nodes: u64, priv weights: Vec<f32>, priv node_total: Vec<f32>, priv morph_total: Vec<f32> }
+
+/// How weights that don't add up to 1 are treated.
+@derive(Copy, Eq)
+pub enum Mixing {
+    /// As Godot's AnimationTree: every node starts from its rest pose
+    /// and each clip adds its share of the difference.
+    Sum
+    /// As Godot's AnimationPlayer: the weights on each node are
+    /// scaled to add up to 1, and a node that no clip moves stays where it was.
+    Share
+}
+
+pub fn Mixer.new() -> Mixer { Mixer { layers: [], nodes: 0, weights: [], node_total: [], morph_total: [] } }
+
+pub fn Mixer.clear(mut x: Mixer, m: Model) {
+    x.layers.clear()
+    x.weights.clear()
+    x.nodes = m.nodes.len()
+}
+
+/// Adds a clip at `time` seconds, as `Clip.wrap` takes it, and returns its layer number.
+pub fn Mixer.add(mut x: Mixer, m: Model, clip: u64, time: f64, weight: f32) -> u64 {
+    assert clip < m.clips.len()
+    x.add_as(m, clip, time, weight, m.clips[clip].loops)
+}
+/// The same, whether the clip repeats or holds its two ends being said here.
+pub fn Mixer.add_as(mut x: Mixer, m: Model, clip: u64, time: f64, weight: f32, loops: bool) -> u64 {
+    assert clip < m.clips.len() && x.nodes == m.nodes.len()
+    x.layers.push(Layer { clip, time: m.clips[clip].wrap_as(time, loops), loops })
+    for _ in 0..x.nodes { x.weights.push(weight) }
+    x.layers.len() - 1
+}
+
+/// Lays the layers from `upper` on over the layers `lower..upper`, as Godot's Blend2 does. With a
+/// mask (see `Model.branch`) only its nodes take part; an empty mask means all of them.
+pub fn Mixer.over(mut x: Mixer, lower: u64, upper: u64, amount: f32, mask: [bool]) {
+    assert lower <= upper && upper < x.layers.len() && (mask.len() == 0 || mask.len() == x.nodes)
+    for l in lower..x.layers.len() {
+        for n in 0..x.nodes {
+            let inside = mask.len() == 0 || mask[n]
+            if l < upper { if inside { x.weights[l * x.nodes + n] *= 1.0 - amount } }
+            else { x.weights[l * x.nodes + n] *= if inside { amount } else { 0.0 } }
+        }
+    }
+}
+
+pub fn Mixer.count(x: Mixer) -> u64 { x.layers.len() }
+/// Gives a layer another weight on some nodes.
+pub fn Mixer.set(mut x: Mixer, layer: u64, nodes: [u64], weight: f32) { for n in nodes { x.weights[layer * x.nodes + n] = weight } }
+/// Multiplies the weights of every layer on some nodes.
+pub fn Mixer.scale(mut x: Mixer, nodes: [u64], by: f32) { for l in 0..x.layers.len() { for n in nodes { x.weights[l * x.nodes + n] *= by } } }
+
+/// A mask of one node and everything below it.
+pub fn Model.branch(m: Model, node: u64) -> Vec<bool> {
+    let out: Vec<bool> = Vec.filled(m.nodes.len(), false)
+    for i in 0..m.nodes.len() {
+        let above = if m.nodes[i].parent is .Some(p) { out[p] } else { false }
+        out[i] = i == node || above
+    }
+    out
+}
+
+pub fn Mixer.apply(mut x: Mixer, m: Model, how: Mixing, mut pose: Pose) {
+    assert x.nodes == m.nodes.len() && pose.local.len() == x.nodes && pose.morphs.len() == m.morph_count
+    if how == .Share { x.add_up(m) }
+    for n in 0..x.nodes { if how == .Sum || x.node_total[n].abs() >= EPSILON { pose.local[n] = m.nodes[n].rest } }
+    for n in m.nodes {
+        let .Some(mesh) = n.mesh else { continue }
+        for i in 0..m.meshes[mesh].morphs.len() {
+            let at = n.first_morph + i
+            if how == .Sum || x.morph_total[at].abs() >= EPSILON { pose.morphs[at] = m.meshes[mesh].morphs[i].weight }
+        }
+    }
+    for l in 0..x.layers.len() {
+        let c = m.clips[x.layers[l].clip]
+        let t = x.layers[l].time
+        let loops = x.layers[l].loops
+        for track in c.tracks {
+            let n = track.node
+            let w = x.weights[l * x.nodes + n]
+            if how == .Share {
+                let total = if track.path is .Morph(i) { x.morph_total[m.nodes[n].first_morph + i] } else { x.node_total[n] }
+                if total.abs() < EPSILON { continue }
+                w = w / total
+            }
+            if w.abs() < EPSILON { continue }
+            let rest = m.nodes[n].rest
+            match track.path {
+                .Move => pose.local[n].move_by = pose.local[n].move_by.plus(c.vec3(track, t, loops).minus(rest.move_by).times(w)),
+                .Turn => pose.local[n].turn = pose.local[n].turn.times(Quat {}.slerp(rest.turn.inverse().times(c.quat(track, t, loops)), w)).normalized(),
+                .Scale => pose.local[n].scale = pose.local[n].scale.plus(c.vec3(track, t, loops).minus(rest.scale).times(w)),
+                .Morph(i) => {
+                    let .Some(mesh) = m.nodes[n].mesh else { continue }
+                    pose.morphs[m.nodes[n].first_morph + i] += (c.number(track, t, loops) - m.meshes[mesh].morphs[i].weight) * w
+                },
+            }
+        }
+    }
+}
+
+/// The weight on each node and morph over all layers. A clip counts once for a node, however many
+/// tracks it has there.
+priv fn Mixer.add_up(mut x: Mixer, m: Model) {
+    x.node_total = Vec.filled(x.nodes, 0.0f32)
+    x.morph_total = Vec.filled(m.morph_count, 0.0f32)
+    let last_layer: Vec<u64> = Vec.filled(x.nodes, std.u64.MAX)
+    for l in 0..x.layers.len() {
+        for track in m.clips[x.layers[l].clip].tracks {
+            let w = x.weights[l * x.nodes + track.node]
+            if track.path is .Morph(i) { x.morph_total[m.nodes[track.node].first_morph + i] += w }
+            else if last_layer[track.node] != l {
+                x.node_total[track.node] += w
+                last_layer[track.node] = l
+            }
+        }
+    }
+}
+
+/// Poses the model as one clip at `time`, from the rest pose.
+pub fn Model.pose_clip(m: Model, clip: u64, time: f64, mut pose: Pose) {
+    let x = Mixer.new()
+    x.clear(m)
+    let _ = x.add(m, clip, time, 1.0)
+    x.apply(m, .Sum, mut pose)
+}
+
+// --- from a pose to the GPU ---
+
+/// Every node's placement in model space.
+pub fn Model.places(m: Model, pose: Pose, mut out: Vec<Affine>) {
+    out.clear()
+    for i in 0..m.nodes.len() {
+        let own = pose.local[i].to_affine()
+        out.push(if m.nodes[i].parent is .Some(p) { out[p].times(own) } else { own })
+    }
+}
+
+/// Adds a skin's joint matrices to `out`, 12 floats a joint, and returns the number of its first
+/// joint there. Many characters share one buffer. Matrices are in model space.
+pub fn Model.add_palette(m: Model, skin: u64, places: [Affine], mut out: Vec<f32>) -> u64 {
+    let first = out.len() / JOINT_FLOATS
+    let s = m.skins[skin]
+    for j in 0..s.joints.len() {
+        let a = places[s.joints[j]].times(s.inverse_bind[j])
+        for v in a.m { out.push(v) }
+    }
+    first
+}
+
+/// What the vertex shader does, on the CPU: morphs, then the four joints. Writes position and
+/// normal, 6 floats a vertex. `palette` starts at the skin's first joint.
+///
+/// Normals go through the same matrix as positions, as in Godot (skeleton.glsl). That is exact while
+/// joints turn, move and grow evenly, which is all our models do; under a joint squashed along one
+/// axis the light would lean. A model that needs it wants the inverse transpose here and in the shader.
+pub fn Mesh.skinned(mesh: Mesh, palette: [f32], morphs: [f32], mut out: Vec<f32>) {
+    out.clear()
+    for v in 0..mesh.verts.len() / VERT_FLOATS {
+        let at = vec_at(mesh.verts, v * VERT_FLOATS)
+        let normal = vec_at(mesh.verts, v * VERT_FLOATS + 3)
+        for i in 0..mesh.morphs.len() {
+            if morphs[i] == 0.0 { continue }
+            at = at.plus(vec_at(mesh.morphs[i].positions, v * 3).times(morphs[i]))
+            normal = normal.plus(vec_at(mesh.morphs[i].normals, v * 3).times(morphs[i]))
+        }
+        let (p, n) = (Vec3 {}, Vec3 {})
+        let o = v * SKIN_BYTES
+        for k in 0..4u64 {
+            let w = le16(mesh.skin, o + 4 + k * 2).to_f32() / 65535.0
+            if w == 0.0 { continue }
+            let j = mesh.skin[o + k].to_u64() * JOINT_FLOATS
+            p = p.plus(rows(palette, j, at, 1.0).times(w))
+            n = n.plus(rows(palette, j, normal, 0.0).times(w))
+        }
+        n = n.normalized()
+        for x in [p.x, p.y, p.z, n.x, n.y, n.z] { out.push(x) }
+    }
+}
+
+@inline
+priv fn rows(m: [f32], j: u64, p: Vec3, w: f32) -> Vec3 {
+    Vec3 {
+        x: m[j] * p.x + m[j + 1] * p.y + m[j + 2] * p.z + m[j + 3] * w
+        y: m[j + 4] * p.x + m[j + 5] * p.y + m[j + 6] * p.z + m[j + 7] * w
+        z: m[j + 8] * p.x + m[j + 9] * p.y + m[j + 10] * p.z + m[j + 11] * w
+    }
+}
+
+/// A box around the whole model in one pose, in model space. Never too small, a little too large.
+pub fn Model.bounds(m: Model, places: [Affine]) -> Box3 {
+    let out = Box3 {}
+    for s in m.skins { for j in 0..s.joints.len() { out.add_box(s.reach[j].moved(places[s.joints[j]])) } }
+    for i in 0..m.nodes.len() {
+        if m.nodes[i].skin.is_some() { continue }
+        let .Some(mesh) = m.nodes[i].mesh else { continue }
+        for p in m.meshes[mesh].primitives { out.add_box(p.bounds.moved(places[i])) }
+    }
+    out
+}
+
+/// Between two looks a 60th of a second apart nothing moves further out than this.
+priv const BOUNDS_MARGIN: f32 = std.f32.from_bits(0x3c23d70a)   // 0.01
+
+priv fn clip_bounds(m: Model, clip: u64, mut used: Used) -> Box3 fails { LoadError } {
+    let steps = (m.clips[clip].length * 60.0).ceil().to_u64()
+    take(mut used.looks, (steps + 1) * m.nodes.len(), MAX_FLOATS, "node poses in all clips")?
+    let out = Box3 {}
+    let pose = m.rest_pose()
+    let places: Vec<Affine> = []
+    let x = Mixer.new()
+    for i in 0..=steps {
+        x.clear(m)
+        let _ = x.add(m, clip, std.num.min(i.to_f64() / 60.0, m.clips[clip].length), 1.0)
+        x.apply(m, .Sum, mut pose)
+        m.places(pose, mut places)
+        if !fits(m, places) { fail invalid("clip ${m.clips[clip].name} has numbers too large to pose") }
+        out.add_box(m.bounds(places))
+    }
+    out.grown(BOUNDS_MARGIN)
+}

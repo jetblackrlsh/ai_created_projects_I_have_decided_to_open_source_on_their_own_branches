@@ -1,0 +1,218 @@
+[
+  {
+    "src": "../../../fx/sword_draw.wav",
+    "out": "sword_draw.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "1.100000"
+        }
+      ],
+      "format": {
+        "duration": "1.100000"
+      }
+    }
+  },
+  {
+    "src": "../../../fx/sword_clash.wav",
+    "out": "sword_clash.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "1.050000"
+        }
+      ],
+      "format": {
+        "duration": "1.050000"
+      }
+    }
+  },
+  {
+    "src": "../../../fx/shockwave_crack.wav",
+    "out": "shockwave_crack.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "1.600000"
+        }
+      ],
+      "format": {
+        "duration": "1.600000"
+      }
+    }
+  },
+  {
+    "src": "../../../fx/power_up.wav",
+    "out": "power_up.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "1.500000"
+        }
+      ],
+      "format": {
+        "duration": "1.500000"
+      }
+    }
+  },
+  {
+    "src": "../../../fx/squirt.wav",
+    "out": "squirt.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "0.650000"
+        }
+      ],
+      "format": {
+        "duration": "0.650000"
+      }
+    }
+  },
+  {
+    "src": "../../../fx/laser_pulse.wav",
+    "out": "laser_pulse.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "0.500000"
+        }
+      ],
+      "format": {
+        "duration": "0.500000"
+      }
+    }
+  },
+  {
+    "src": "../../../fx/ice_crack.wav",
+    "out": "ice_crack.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "1.200000"
+        }
+      ],
+      "format": {
+        "duration": "1.200000"
+      }
+    }
+  },
+  {
+    "src": "../../../fx/warp_jump.wav",
+    "out": "warp_jump.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "2.350000"
+        }
+      ],
+      "format": {
+        "duration": "2.350000"
+      }
+    }
+  },
+  {
+    "src": "../../../fx/finger_snap.wav",
+    "out": "finger_snap.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "0.255011"
+        }
+      ],
+      "format": {
+        "duration": "0.255011"
+      }
+    }
+  },
+  {
+    "src": "../../../fx/punch_heavy.wav",
+    "out": "punch_heavy.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "0.520000"
+        }
+      ],
+      "format": {
+        "duration": "0.520000"
+      }
+    }
+  },
+  {
+    "src": "../../../flow/takes/fight.wav",
+    "out": "fight.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "0.768005"
+        }
+      ],
+      "format": {
+        "duration": "0.768005"
+      }
+    }
+  },
+  {
+    "src": "../../../flow/takes/porta.wav",
+    "out": "porta.wav",
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "0.597347"
+        }
+      ],
+      "format": {
+        "duration": "0.597347"
+      }
+    }
+  }
+]

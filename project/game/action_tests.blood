@@ -1,0 +1,5 @@
+namespace game
+test "edge of fist counts" {assert danger(1.37,0.0)==true}
+test "one centimetre beyond" {assert danger(-1.38,0.0)==false}
+test "jump mark opens" {assert launch(-1.8)==true}
+test "jump mark closes" {assert launch(0.51)==false}

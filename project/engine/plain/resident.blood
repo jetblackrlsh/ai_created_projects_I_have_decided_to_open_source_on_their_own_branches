@@ -1,0 +1,73 @@
+/// One entry per model or figure texture, shared by every material using it. The two numbers on the card
+/// are used in turn, so that visiting a room many times never runs out of numbers.
+namespace plain
+
+struct SavedMip { width: u32, height: u32, pixels: Vec<u8> }
+struct Saved {
+    width: u32 = 0
+    height: u32 = 0
+    side: u32 = 0
+    since: u64 = 0
+    image: u64
+    use_as: texture.Use
+    slots: Vec<(u64, u64)> = []
+    tail: Vec<SavedMip> = []
+    srgb: bool = false
+    large: u32 = 0
+    tiny: u32 = 0
+    bytes: u64 = 0
+    kept: u64 = 0
+}
+
+fn Painter.record(mut p: Painter, ticket: u64, file: u64, image: u64, use_as: texture.Use) {
+    while p.saved.len() < ticket { p.saved.push(.None) }
+    p.saved.push(.Some(Saved { image, use_as }))
+    p.store.wait_for(file)
+}
+
+/// Every dependent group must be gone before its texture is freed.
+fn Painter.replace_picture(mut p: Painter, slots: [(u64, u64)], id: u32, width: u32, before: u32) {
+    for (set, place) in slots {
+        p.sets[set].pictures[place] = id
+        // Match textureDimensions in thing.wgsl. Colour alone still shows the grain.
+        if place == 1 { p.sets[set].painted = width > 1 }
+        let (group, all) = (p.sets[set].group, p.sets[set].pictures)
+        p.out.free(group)
+        p.surface_group(group, all)
+    }
+    if before != 0 { p.out.free(before) }
+}
+
+fn Painter.shrink(mut p: Painter, file: u64) {
+    for t in 0..p.saved.len() {
+        if p.asked[t] != file { continue }
+        let .Some(s) = std.mem.replace(mut p.saved[t], .None) else { continue }
+        if s.bytes > s.kept && !s.tail.is_empty() {
+            if s.tiny == 0 { s.tiny = p.next ; p.next += 1 }
+            p.out.texture(s.tiny, s.tail[0].width, s.tail[0].height, 1, s.tail.len().to_u32(), if s.srgb { .Rgba8Srgb } else { .Rgba8 }, render.SAMPLED)
+            for i in 0..s.tail.len() {
+                let (w, h) = (s.tail[i].width, s.tail[i].height)
+                p.out.write_texture(s.tiny, i.to_u32(), 0, w, h, w * 4, s.tail[i].pixels)
+            }
+            p.replace_picture(s.slots, s.tiny, s.tail[0].width, s.large)
+        }
+        p.saved[t] = .Some(move s)
+    }
+}
+
+/// A file that comes again only supplies pictures. No new shape, skeleton, ticket or material. False: it is another file than it was, and
+/// nothing of it is used.
+fn Painter.restore(mut p: Painter, file: u64, m: model.Model) -> bool {
+    for t in 0..p.saved.len() { if p.asked[t] == file && p.saved[t] is .Some(s) && s.image >= m.images.len() { return false } }
+    for t in 0..p.saved.len() {
+        if p.asked[t] != file { continue }
+        let .Some(s) = std.mem.replace(mut p.saved[t], .None) else { continue }
+        if s.bytes > s.kept {
+            p.store.wait_for(file)
+            p.tickets[t] = s.slots.clone()
+            p.jobs.push(texture.job(t.to_u32(), m.images[s.image].bytes, s.use_as, s.side))
+        }
+        p.saved[t] = .Some(move s)
+    }
+    true
+}

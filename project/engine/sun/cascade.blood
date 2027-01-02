@@ -1,0 +1,57 @@
+/// One shadow map: a square of the world as the sun sees it.
+namespace sun
+
+/// One of the sun's shadow maps: a square of the world seen from the sun. It keeps its place in the
+/// world for as long as its picture is used.
+@derive(Copy)
+pub struct Cascade {
+    right: render.Vec3
+    up: render.Vec3
+    sun: render.Vec3
+    /// The middle of the square, in the world, and half its side.
+    middle: render.Vec3
+    radius: f32
+    texel: f32
+    /// The camera the last `aim` or `follow` was for.
+    eye: render.Vec3
+}
+
+/// Shadows are thrown from this far towards the sun, and fall this far past the square.
+priv const TOWARDS_SUN_M: f32 = 420.0
+
+/// A square of `radius` around a world point, moved in whole texels so that shadow edges stand still.
+pub fn Cascade.aim(to_sun: render.Vec3, middle: render.Vec3, radius: f32, pixels: u32, eye: render.Vec3) -> Cascade {
+    let sun = aside(to_sun)
+    let right = render.vec3(0.0, 1.0, 0.0).cross(sun).unit()
+    let up = sun.cross(right)
+    let texel: f32 = 2.0 * radius / pixels.to_f32()
+    let x: f32 = (middle.dot(right) / texel).floor() * texel
+    let y: f32 = (middle.dot(up) / texel).floor() * texel
+    Cascade { right, up, sun, middle: right.scale(x).add(up.scale(y)).add(sun.scale(middle.dot(sun))), radius, texel, eye }
+}
+pub fn Cascade.follow(mut k: Cascade, eye: render.Vec3) { k.eye = eye }
+
+priv fn Cascade.depth_range(k: Cascade) -> f32 { TOWARDS_SUN_M + k.radius * 2.0 }
+
+/// Whether a camera-relative cube of half size `h` around `p` may throw a shadow into the square.
+pub fn Cascade.covers(k: Cascade, p: render.Vec3, h: f32) -> bool {
+    let d = p.sub(k.middle.sub(k.eye))
+    d.dot(k.right).abs() < k.radius + spread(k.right) * h && d.dot(k.up).abs() < k.radius + spread(k.up) * h && d.dot(k.sun) > -k.radius * 2.0 - spread(k.sun) * h
+}
+/// The same for something upright: `tall` metres up and down from `p`, `wide` metres to the sides.
+pub fn Cascade.covers_upright(k: Cascade, p: render.Vec3, tall: f32, wide: f32) -> bool {
+    let d = p.sub(k.middle.sub(k.eye))
+    d.dot(k.right).abs() < k.radius + wide && d.dot(k.up).abs() < k.radius + wide + k.up.y.abs() * tall && d.dot(k.sun) > -k.radius * 2.0 - wide - k.sun.y.abs() * tall
+}
+/// How far a cube of half size 1 reaches along a direction.
+priv fn spread(a: render.Vec3) -> f32 { a.x.abs() + a.y.abs() + a.z.abs() }
+
+/// Its 64 bytes for a shader, seen from `eye`; see `struct Cascade` in head.wgsl. `layer`: where it lies in the texture.
+pub fn Cascade.put(k: Cascade, eye: render.Vec3, layer: u32, mut b: std.bytes.Bytes) {
+    let m = k.middle.sub(eye)
+    let deep = k.depth_range()
+    render.push4(mut b, k.right.scale(1.0 / k.radius), -m.dot(k.right) / k.radius)
+    render.push4(mut b, k.up.scale(1.0 / k.radius), -m.dot(k.up) / k.radius)
+    render.push4(mut b, k.sun.scale(-1.0 / deep), (TOWARDS_SUN_M + m.dot(k.sun)) / deep)
+    render.push4(mut b, render.vec3(k.texel, deep, layer.to_f32()), 0.0)
+}

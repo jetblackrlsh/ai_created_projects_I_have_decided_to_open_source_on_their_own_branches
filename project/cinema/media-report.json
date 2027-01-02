@@ -1,0 +1,191 @@
+[
+  {
+    "src": "../../../flow/Half-a-Sword-Blizzard-Cut-2027-01-02.mp4",
+    "out": "chapter0.mp4",
+    "start": 0,
+    "end": 1936,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "80.666667",
+          "nb_frames": "1936"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "80.666000",
+          "nb_frames": "3783"
+        }
+      ],
+      "format": {
+        "duration": "80.666667"
+      }
+    }
+  },
+  {
+    "src": "../../../flow/Half-a-Sword-Blizzard-Cut-2027-01-02.mp4",
+    "out": "chapter1.mp4",
+    "start": 1936,
+    "end": 3230,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "53.916667",
+          "nb_frames": "1294"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "53.916000",
+          "nb_frames": "2529"
+        }
+      ],
+      "format": {
+        "duration": "53.916667"
+      }
+    }
+  },
+  {
+    "src": "../../../flow/Half-a-Sword-Blizzard-Cut-2027-01-02.mp4",
+    "out": "chapter2.mp4",
+    "start": 3230,
+    "end": 3622,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "16.333333",
+          "nb_frames": "392"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "16.333000",
+          "nb_frames": "767"
+        }
+      ],
+      "format": {
+        "duration": "16.333333"
+      }
+    }
+  },
+  {
+    "src": "../../../flow/Half-a-Sword-Blizzard-Cut-2027-01-02.mp4",
+    "out": "chapter3.mp4",
+    "start": 3622,
+    "end": 4378,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "31.500000",
+          "nb_frames": "756"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "31.500000",
+          "nb_frames": "1478"
+        }
+      ],
+      "format": {
+        "duration": "31.500000"
+      }
+    }
+  },
+  {
+    "src": "../../../flow/Half-a-Sword-Blizzard-Cut-2027-01-02.mp4",
+    "out": "chapter4.mp4",
+    "start": 4378,
+    "end": 5150,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "32.166667",
+          "nb_frames": "772"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "32.166000",
+          "nb_frames": "1509"
+        }
+      ],
+      "format": {
+        "duration": "32.166667"
+      }
+    }
+  },
+  {
+    "src": "../../../flow/Half-a-Sword-Blizzard-Cut-2027-01-02.mp4",
+    "out": "chapter5.mp4",
+    "start": 5150,
+    "end": 5962,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "33.833333",
+          "nb_frames": "812"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "33.833000",
+          "nb_frames": "1587"
+        }
+      ],
+      "format": {
+        "duration": "33.833333"
+      }
+    }
+  },
+  {
+    "src": "../../../flow/Half-a-Sword-Blizzard-Cut-2027-01-02.mp4",
+    "out": "chapter6.mp4",
+    "start": 5962,
+    "end": 8068,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "87.750000",
+          "nb_frames": "2106"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "87.750000",
+          "nb_frames": "4115"
+        }
+      ],
+      "format": {
+        "duration": "87.750000"
+      }
+    }
+  }
+]

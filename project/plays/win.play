@@ -1,0 +1,73 @@
+# Written by orc play --auto
+seed 1
+level medium
+hold begin 1
+wait 48
+hold begin 1
+wait 79
+hold strike 6
+wait 88
+hold strike 6
+wait 84
+hold strike 6
+wait 81
+hold strike 6
+wait 79
+hold strike 6
+wait 77
+hold strike 6
+wait 74
+hold strike 6
+wait 73
+hold strike 6
+wait 171
+hold begin 1
+hold strike 120
+wait 196
+hold begin 1
+wait 31
+hold strike 1
+wait 34
+hold boost 1
+wait 34
+hold strike 155
+wait 132
+hold begin 1
+wait 3
+hold left 26
+wait 41
+hold strike 1
+wait 93
+hold right 26
+wait 41
+hold strike 1
+wait 93
+hold left 26
+wait 41
+hold strike 1
+wait 144
+hold begin 1
+hold right 58
+hold right+boost 1
+wait 41
+hold strike 1
+wait 209
+hold begin 1
+wait 15
+hold boost 1
+hold left 32
+hold strike 1
+wait 70
+hold strike 1
+wait 126
+expect state = won
+expect level = 6
+expect score >= 13000
+expect sound.porta = 1
+expect sound.juice = 1
+expect reel = 7
+expect level = 6
+expect score >= 13000
+expect sound.porta = 1
+expect sound.juice = 1
+expect reel = 7

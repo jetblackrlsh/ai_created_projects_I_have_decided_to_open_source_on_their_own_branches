@@ -1,0 +1,182 @@
+/// What a game keeps between two visits: its level, its best time, what was opened. In `about`
+/// `.saves("three-moons", 1)`, and in `impl kit.Game for Play`:
+///
+///     fn save(g: Self, mut s: kit.Save) { s.count("level", g.level.to_i64()) ; s.number("best", g.best) }
+///     fn load(mut g: Self, s: kit.Saved) -> bool {
+///         g.level = (s.count("level", 1, 9) ?? 1).to_u32()
+///         g.best = s.number("best", 0.0, 9999.0) ?? 0.0
+///         true
+///     }
+///
+/// A save lies in the player's browser. It may be old, cut off or written by somebody else, so it is never trusted: what
+/// isn't whole is refused here, and each value is read with the smallest and the largest that the game can bear.
+namespace kit
+
+/// So many bytes at most, 200 KiB. The page keeps to it as well (cli/web/game.js).
+pub const MOST_SAVE: u64 = 204800
+priv const MOST_FIELDS: u64 = 4096
+priv const LONGEST_NAME: u64 = 64
+
+/// Where a game writes what is to be kept: names and values, each name once.
+pub struct Save { priv version: u32, priv lines: str, priv names: Set<str>, priv fields: u64, priv wrong: str }
+
+fn Save.new(version: u32) -> Save { Save { version, lines: "", names: Set.new<str>(), fields: 0, wrong: "" } }
+
+/// Letters, digits, _ and . only, 1 to 64 of them.
+priv fn is_field(name: str) -> bool {
+    if name.is_empty() || name.len() > LONGEST_NAME { return false }
+    for c in name.chars() {
+        if !((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 46 || c == 95) { return false }
+    }
+    true
+}
+/// Signs that end a line or do something unseen, and those that turn the writing direction. A text has none of them.
+priv fn is_odd_sign(c: u32) -> bool { c < 32 || (c >= 127 && c < 160) || (c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069) }
+priv fn has_odd_sign(text: str) -> bool {
+    for c in text.chars() { if is_odd_sign(c) { return true } }
+    false
+}
+
+/// Only the first thing that is wrong is told. Nothing is kept then, and the save from before stays.
+priv fn Save.refuse(mut s: Save, name: str, why: str) {
+    if s.wrong.is_empty() { s.wrong = "wrong ${if is_field(name) { name.clone() } else { "-" }} $why\n" }
+}
+priv fn Save.put(mut s: Save, name: str, value: str) {
+    if !is_field(name) { s.refuse(name, "name") ; return }
+    if s.fields >= MOST_FIELDS { s.refuse(name, "many") ; return }
+    if !s.names.insert(name.clone()) { s.refuse(name, "twice") ; return }
+    s.fields += 1
+    s.lines.push(name)
+    s.lines.push(" ")
+    s.lines.push(value)
+    s.lines.push("\n")
+}
+/// A whole number.
+pub fn Save.count(mut s: Save, name: str, value: i64) { s.put(name, "$value") }
+/// Whole numbers in a row: the best time of each level, or all that makes up one thing in a bag.
+pub fn Save.counts(mut s: Save, name: str, values: [i64]) {
+    let text = ""
+    for i in 0..values.len() {
+        if i > 0 { text.push(" ") }
+        std.text.push_i64(mut text, values[i])
+    }
+    s.put(name, text)
+}
+/// Comes back exactly as it is.
+pub fn Save.number(mut s: Save, name: str, value: f32) {
+    if !value.is_finite() { s.refuse(name, "number") ; return }
+    let text = ""
+    std.text.push_f32_shortest(mut text, value)
+    s.put(name, text)
+}
+pub fn Save.flag(mut s: Save, name: str, value: bool) { s.put(name, if value { "true" } else { "false" }) }
+/// One line of text, such as a name.
+pub fn Save.text(mut s: Save, name: str, value: str) {
+    if has_odd_sign(value) { s.refuse(name, "sign") ; return }
+    s.put(name, value)
+}
+pub fn Save.place(mut s: Save, name: str, at: Vec3) {
+    let text = ""
+    for x in [at.x, at.y, at.z] {
+        if !x.is_finite() { s.refuse(name, "number") ; return }
+        if !text.is_empty() { text.push(" ") }
+        std.text.push_f32_shortest(mut text, x)
+    }
+    s.put(name, text)
+}
+/// The whole save as text. Nothing when nothing was written, and one line `wrong NAME WHY` when something can't be kept.
+fn Save.whole(s: Save) -> str {
+    if !s.wrong.is_empty() { return s.wrong.clone() }
+    if s.fields == 0 { return "" }
+    let out = "orc-save 1 ${s.version}\n"
+    out.push(s.lines)
+    out.push("end ${s.fields}\n")
+    if out.len() > MOST_SAVE { "wrong - large\n" } else { out }
+}
+
+/// A save that was whole. What is missing in it, isn't what was asked for or lies outside the limits is `.None`.
+pub struct Saved { priv version: u32, priv fields: Map<str, str> }
+
+/// The version that `about` had when it was written: the game's own now, or an older one.
+pub fn Saved.version(s: Saved) -> u32 { s.version }
+/// A whole number from `least` to `most`: `s.count("level", 1, 9) ?? 1`.
+pub fn Saved.count(s: Saved, name: str, least: i64, most: i64) -> Option<i64> {
+    let .Some(word) = s.fields.get_cloned(name.clone()) else { return .None }
+    whole_number(word, least, most)
+}
+/// At most `many` whole numbers, each from `least` to `most`. One that is odd makes all of them `.None`. There may be fewer: an older
+/// save knows less.
+pub fn Saved.counts(s: Saved, name: str, many: u64, least: i64, most: i64) -> Option<Vec<i64>> {
+    let .Some(text) = s.fields.get_cloned(name.clone()) else { return .None }
+    let all: Vec<i64> = []
+    if text.is_empty() { return .Some(all) }
+    let words = text.split(" ")
+    if words.len() > many { return .None }
+    for word in words {
+        let .Some(n) = whole_number(word, least, most) else { return .None }
+        all.push(n)
+    }
+    .Some(all)
+}
+pub fn Saved.number(s: Saved, name: str, least: f32, most: f32) -> Option<f32> {
+    let .Some(word) = s.fields.get_cloned(name.clone()) else { return .None }
+    broken_number(word, least, most)
+}
+pub fn Saved.flag(s: Saved, name: str) -> Option<bool> {
+    let .Some(word) = s.fields.get_cloned(name.clone()) else { return .None }
+    if word == "true" { .Some(true) } else if word == "false" { .Some(false) } else { .None }
+}
+/// A text of at most so many letters.
+pub fn Saved.text(s: Saved, name: str, most: u64) -> Option<str> {
+    let .Some(text) = s.fields.get_cloned(name.clone()) else { return .None }
+    if text.char_count() > most { .None } else { .Some(text) }
+}
+/// A place of which x, y and z are each at most `reach` from 0.
+pub fn Saved.place(s: Saved, name: str, reach: f32) -> Option<Vec3> {
+    let .Some(text) = s.fields.get_cloned(name.clone()) else { return .None }
+    let words = text.split(" ")
+    if words.len() != 3 { return .None }
+    let .Some(x) = broken_number(words[0], -reach, reach) else { return .None }
+    let .Some(y) = broken_number(words[1], -reach, reach) else { return .None }
+    let .Some(z) = broken_number(words[2], -reach, reach) else { return .None }
+    .Some(vec3(x, y, z))
+}
+
+/// Only as this file writes it: no +, no 007, no space.
+priv fn whole_number(word: str, least: i64, most: i64) -> Option<i64> {
+    let parsed: Option<i64> = try std.num.parse_i64(word)
+    let .Some(n) = parsed else { return .None }
+    if "$n" != word || n < least || n > most { .None } else { .Some(n) }
+}
+priv fn broken_number(word: str, least: f32, most: f32) -> Option<f32> {
+    for c in word.chars() { if !((c >= 48 && c <= 57) || c == 45 || c == 43 || c == 46 || c == 101) { return .None } }
+    let parsed: Option<f32> = try std.num.parse_f32(word)
+    let .Some(x) = parsed else { return .None }
+    // written so that a limit that is no number lets nothing through
+    if x.is_finite() && x >= least && x <= most { .Some(x) } else { .None }
+}
+
+/// The bytes of a save, or `.None` when they aren't one, not whole, or newer than `version`, the game's own.
+fn read_save(bytes: [u8], version: u32) -> Option<Saved> {
+    if bytes.len() > MOST_SAVE { return .None }
+    let .Ok(text) = try std.text.from_utf8_slice(bytes) else { return .None }
+    for c in text.chars() { if c != 10 && is_odd_sign(c) { return .None } }
+    let lines = text.split("\n")
+    // head, end, and nothing after its line end
+    if lines.len() < 3 || lines.len() > MOST_FIELDS + 3 { return .None }
+    let last = lines.len() - 2
+    if !lines[last + 1].is_empty() || lines[last] != "end ${last - 1}" { return .None }
+    let head = lines[0].split(" ")
+    if head.len() != 3 || head[0] != "orc-save" || head[1] != "1" { return .None }
+    let .Some(written) = whole_number(head[2], 1, version.to_i64()) else { return .None }
+    let fields: Map<str, str> = Map.new()
+    for i in 1..last {
+        let line = lines[i].clone()
+        // the first space: a text may have more
+        let .Ok(at) = try line.find(" ") else { return .None }
+        let name = line[0..at].clone()
+        if !is_field(name) || fields.contains(name) { return .None }
+        fields.insert(name, line[at + 1..line.len()].clone())
+    }
+    .Some(Saved { version: written.to_u32(), fields })
+}
