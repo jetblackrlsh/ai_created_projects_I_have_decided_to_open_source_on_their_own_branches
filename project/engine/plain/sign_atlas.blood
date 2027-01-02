@@ -1,0 +1,210 @@
+/// Original monospaced stroke-based SDF glyph atlas for printable ASCII (32..126) and `°` (U+00B0) (`kit.Sign`).
+/// Built purely from numbers in Blood so every browser and OS draws the exact same pixels without external font files.
+namespace plain
+
+priv const ATLAS_COLS: u32 = 16
+priv const ATLAS_ROWS: u32 = 6
+priv const CELL_W: u32 = 24
+priv const CELL_H: u32 = 36
+priv const ATLAS_W: u32 = 384
+priv const ATLAS_H: u32 = 216
+
+/// Stroke half-width and SDF spread in isotropic cell units (cell is 2.0 wide by 3.0 high).
+priv const STROKE_R: f32 = 0.115
+priv const SDF_SPREAD: f32 = 0.28
+
+/// Maps integer glyph grid x (0..10) and y (0..14) to isotropic cell coordinates inside [0, 2] x [0, 3].
+priv fn gx(x: u8) -> f32 { 0.28 + x.to_f32() * 0.144 }
+priv fn gy(y: u8) -> f32 { 0.35 + y.to_f32() * 0.1642857 }
+
+/// Appends one segment (ax, ay) -> (bx, by) in isotropic cell space.
+priv fn seg(mut out: Vec<f32>, ax: u8, ay: u8, bx: u8, by: u8) {
+    out.push(gx(ax))
+    out.push(gy(ay))
+    out.push(gx(bx))
+    out.push(gy(by))
+}
+/// Appends a connected polyline of grid points.
+priv fn poly(mut out: Vec<f32>, pts: [(u8, u8)]) {
+    if pts.len() < 2 { return }
+    for i in 0..pts.len() - 1 { seg(mut out, pts[i].0, pts[i].1, pts[i + 1].0, pts[i + 1].1) }
+}
+
+/// Shortest Euclidean distance from point (px, py) to segment (ax, ay)-(bx, by).
+priv fn dist_seg(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+    let (vx, vy) = (bx - ax, by - ay)
+    let (wx, wy) = (px - ax, py - ay)
+    let len2 = vx * vx + vy * vy
+    let t = if len2 > 1e-8 { ((wx * vx + wy * vy) / len2).clamp(0.0, 1.0) } else { 0.0 }
+    let (dx, dy) = (wx - vx * t, wy - vy * t)
+    (dx * dx + dy * dy).sqrt()
+}
+
+/// Cell index in the 16x6 atlas (0..95) for a Unicode scalar, or `.None` if unsupported.
+/// Printable ASCII 32..=126 fills cells 0..94; `°` (U+00B0, 176) fills cell 95.
+fn glyph_index(c: u32) -> Option<u32> {
+    if c >= 32 && c <= 126 { .Some(c - 32) } else if c == 176 { .Some(95) } else { .None }
+}
+
+/// Stroke segments for scalar `c` (ASCII 32..=126 and `°` 176), four floats per segment: ax, ay, bx, by.
+/// Grid: x in 0..10 (left 1, center 5, right 9), y in 0..14 (top 2, x-height 5, mid 6..7, baseline 11, descender 14).
+fn glyph_segments(c: u32) -> Vec<f32> {
+    let s: Vec<f32> = []
+    match c {
+        // space
+        32 => {}
+        // !
+        33 => { seg(mut s, 5, 2, 5, 8) ; seg(mut s, 5, 11, 5, 11) }
+        // "
+        34 => { seg(mut s, 3, 2, 3, 4) ; seg(mut s, 7, 2, 7, 4) }
+        // #
+        35 => { seg(mut s, 3, 2, 2, 11) ; seg(mut s, 8, 2, 7, 11) ; seg(mut s, 1, 5, 9, 5) ; seg(mut s, 1, 8, 9, 8) }
+        // $
+        36 => { poly(mut s, [(8, 4), (7, 3), (3, 3), (2, 4), (2, 5), (3, 6), (7, 7), (8, 8), (8, 9), (7, 10), (3, 10), (2, 9)]) ; seg(mut s, 5, 1, 5, 12) }
+        // %
+        37 => { seg(mut s, 2, 11, 8, 2) ; poly(mut s, [(2, 3), (3, 2), (4, 3), (3, 4), (2, 3)]) ; poly(mut s, [(6, 10), (7, 9), (8, 10), (7, 11), (6, 10)]) }
+        // &
+        38 => { poly(mut s, [(9, 11), (3, 5), (3, 3), (4, 2), (6, 2), (7, 3), (7, 4), (2, 8), (2, 10), (3, 11), (6, 11), (9, 8)]) }
+        // '
+        39 => { seg(mut s, 5, 2, 5, 4) }
+        // (
+        40 => { poly(mut s, [(7, 1), (4, 4), (4, 9), (7, 12)]) }
+        // )
+        41 => { poly(mut s, [(3, 1), (6, 4), (6, 9), (3, 12)]) }
+        // *
+        42 => { seg(mut s, 5, 3, 5, 9) ; seg(mut s, 2, 5, 8, 7) ; seg(mut s, 8, 5, 2, 7) }
+        // +
+        43 => { seg(mut s, 5, 4, 5, 10) ; seg(mut s, 2, 7, 8, 7) }
+        // ,
+        44 => { poly(mut s, [(5, 10), (5, 11), (4, 13)]) }
+        // -
+        45 => { seg(mut s, 2, 7, 8, 7) }
+        // .
+        46 => { seg(mut s, 5, 11, 5, 11) }
+        // /
+        47 => { seg(mut s, 2, 11, 8, 2) }
+        // 0..9
+        48 => { poly(mut s, [(3, 2), (7, 2), (8, 3), (8, 10), (7, 11), (3, 11), (2, 10), (2, 3), (3, 2)]) ; seg(mut s, 3, 9, 7, 4) }
+        49 => { poly(mut s, [(3, 4), (5, 2), (5, 11)]) ; seg(mut s, 3, 11, 7, 11) }
+        50 => { poly(mut s, [(2, 4), (3, 2), (7, 2), (8, 4), (8, 5), (2, 10), (2, 11), (8, 11)]) }
+        51 => { poly(mut s, [(2, 3), (3, 2), (7, 2), (8, 3), (8, 5), (7, 6), (4, 6)]) ; poly(mut s, [(7, 6), (8, 7), (8, 10), (7, 11), (3, 11), (2, 10)]) }
+        52 => { poly(mut s, [(7, 11), (7, 2), (2, 8), (9, 8)]) }
+        53 => { poly(mut s, [(8, 2), (2, 2), (2, 6), (7, 6), (8, 7), (8, 10), (7, 11), (3, 11), (2, 10)]) }
+        54 => { poly(mut s, [(7, 2), (4, 2), (2, 4), (2, 10), (3, 11), (7, 11), (8, 10), (8, 7), (7, 6), (2, 6)]) }
+        55 => { poly(mut s, [(2, 2), (8, 2), (4, 11)]) }
+        56 => { poly(mut s, [(3, 6), (2, 5), (2, 3), (3, 2), (7, 2), (8, 3), (8, 5), (7, 6), (3, 6), (2, 7), (2, 10), (3, 11), (7, 11), (8, 10), (8, 7), (7, 6)]) }
+        57 => { poly(mut s, [(8, 6), (3, 6), (2, 5), (2, 3), (3, 2), (7, 2), (8, 3), (8, 9), (6, 11), (3, 11)]) }
+        // : ; < = > ? @
+        58 => { seg(mut s, 5, 5, 5, 5) ; seg(mut s, 5, 10, 5, 10) }
+        59 => { seg(mut s, 5, 5, 5, 5) ; poly(mut s, [(5, 10), (5, 11), (4, 13)]) }
+        60 => { poly(mut s, [(8, 3), (2, 7), (8, 11)]) }
+        61 => { seg(mut s, 2, 5, 8, 5) ; seg(mut s, 2, 8, 8, 8) }
+        62 => { poly(mut s, [(2, 3), (8, 7), (2, 11)]) }
+        63 => { poly(mut s, [(2, 4), (3, 2), (7, 2), (8, 4), (8, 5), (5, 7), (5, 8)]) ; seg(mut s, 5, 11, 5, 11) }
+        64 => { poly(mut s, [(7, 8), (6, 9), (4, 9), (3, 8), (3, 6), (4, 5), (6, 5), (7, 6), (7, 9), (8, 9), (9, 8), (9, 4), (7, 2), (3, 2), (1, 4), (1, 9), (3, 11), (7, 11)]) }
+        // A..Z
+        65 => { poly(mut s, [(1, 11), (5, 2), (9, 11)]) ; seg(mut s, 2, 8, 8, 8) }
+        66 => { poly(mut s, [(2, 11), (2, 2), (7, 2), (8, 3), (8, 5), (7, 6), (2, 6)]) ; poly(mut s, [(7, 6), (8, 7), (8, 10), (7, 11), (2, 11)]) }
+        67 => { poly(mut s, [(8, 3), (7, 2), (3, 2), (2, 4), (2, 9), (3, 11), (7, 11), (8, 10)]) }
+        68 => { poly(mut s, [(2, 11), (2, 2), (6, 2), (8, 4), (8, 9), (6, 11), (2, 11)]) }
+        69 => { poly(mut s, [(8, 2), (2, 2), (2, 11), (8, 11)]) ; seg(mut s, 2, 6, 7, 6) }
+        70 => { poly(mut s, [(8, 2), (2, 2), (2, 11)]) ; seg(mut s, 2, 6, 7, 6) }
+        71 => { poly(mut s, [(8, 3), (7, 2), (3, 2), (2, 4), (2, 9), (3, 11), (7, 11), (8, 10), (8, 7), (5, 7)]) }
+        72 => { seg(mut s, 2, 2, 2, 11) ; seg(mut s, 8, 2, 8, 11) ; seg(mut s, 2, 6, 8, 6) }
+        73 => { seg(mut s, 3, 2, 7, 2) ; seg(mut s, 5, 2, 5, 11) ; seg(mut s, 3, 11, 7, 11) }
+        74 => { poly(mut s, [(7, 2), (7, 9), (6, 11), (3, 11), (2, 9)]) ; seg(mut s, 4, 2, 8, 2) }
+        75 => { seg(mut s, 2, 2, 2, 11) ; poly(mut s, [(8, 2), (2, 7), (8, 11)]) }
+        76 => { poly(mut s, [(2, 2), (2, 11), (8, 11)]) }
+        77 => { poly(mut s, [(1, 11), (1, 2), (5, 7), (9, 2), (9, 11)]) }
+        78 => { poly(mut s, [(2, 11), (2, 2), (8, 11), (8, 2)]) }
+        79 => { poly(mut s, [(3, 2), (7, 2), (8, 4), (8, 9), (7, 11), (3, 11), (2, 9), (2, 4), (3, 2)]) }
+        80 => { poly(mut s, [(2, 11), (2, 2), (7, 2), (8, 3), (8, 6), (7, 7), (2, 7)]) }
+        81 => { poly(mut s, [(3, 2), (7, 2), (8, 4), (8, 9), (7, 11), (3, 11), (2, 9), (2, 4), (3, 2)]) ; seg(mut s, 6, 9, 9, 12) }
+        82 => { poly(mut s, [(2, 11), (2, 2), (7, 2), (8, 3), (8, 6), (7, 7), (2, 7)]) ; seg(mut s, 6, 7, 8, 11) }
+        83 => { poly(mut s, [(8, 3), (7, 2), (3, 2), (2, 3), (2, 5), (3, 6), (7, 7), (8, 8), (8, 10), (7, 11), (3, 11), (2, 10)]) }
+        84 => { seg(mut s, 1, 2, 9, 2) ; seg(mut s, 5, 2, 5, 11) }
+        85 => { poly(mut s, [(2, 2), (2, 9), (3, 11), (7, 11), (8, 9), (8, 2)]) }
+        86 => { poly(mut s, [(1, 2), (5, 11), (9, 2)]) }
+        87 => { poly(mut s, [(1, 2), (3, 11), (5, 6), (7, 11), (9, 2)]) }
+        88 => { seg(mut s, 2, 2, 8, 11) ; seg(mut s, 8, 2, 2, 11) }
+        89 => { poly(mut s, [(1, 2), (5, 6), (9, 2)]) ; seg(mut s, 5, 6, 5, 11) }
+        90 => { poly(mut s, [(2, 2), (8, 2), (2, 11), (8, 11)]) }
+        // [ \ ] ^ _ `
+        91 => { poly(mut s, [(7, 1), (4, 1), (4, 12), (7, 12)]) }
+        92 => { seg(mut s, 2, 2, 8, 11) }
+        93 => { poly(mut s, [(3, 1), (6, 1), (6, 12), (3, 12)]) }
+        94 => { poly(mut s, [(2, 5), (5, 2), (8, 5)]) }
+        95 => { seg(mut s, 1, 12, 9, 12) }
+        96 => { seg(mut s, 4, 2, 6, 4) }
+        // a..z
+        97 => { poly(mut s, [(3, 6), (4, 5), (7, 5), (8, 6), (8, 11)]) ; poly(mut s, [(8, 8), (3, 8), (2, 9), (2, 10), (3, 11), (7, 11), (8, 10)]) }
+        98 => { seg(mut s, 2, 2, 2, 11) ; poly(mut s, [(2, 6), (3, 5), (7, 5), (8, 6), (8, 10), (7, 11), (3, 11), (2, 10)]) }
+        99 => { poly(mut s, [(8, 6), (7, 5), (3, 5), (2, 6), (2, 10), (3, 11), (7, 11), (8, 10)]) }
+        100 => { seg(mut s, 8, 2, 8, 11) ; poly(mut s, [(8, 6), (7, 5), (3, 5), (2, 6), (2, 10), (3, 11), (7, 11), (8, 10)]) }
+        101 => { poly(mut s, [(2, 8), (8, 8), (8, 6), (7, 5), (3, 5), (2, 6), (2, 10), (3, 11), (8, 11)]) }
+        102 => { poly(mut s, [(7, 2), (5, 2), (4, 3), (4, 11)]) ; seg(mut s, 2, 5, 7, 5) }
+        103 => { poly(mut s, [(8, 5), (8, 12), (7, 14), (3, 14), (2, 13)]) ; poly(mut s, [(8, 6), (7, 5), (3, 5), (2, 6), (2, 10), (3, 11), (7, 11), (8, 10)]) }
+        104 => { seg(mut s, 2, 2, 2, 11) ; poly(mut s, [(2, 6), (3, 5), (7, 5), (8, 6), (8, 11)]) }
+        105 => { seg(mut s, 5, 2, 5, 2) ; poly(mut s, [(4, 5), (5, 5), (5, 11)]) ; seg(mut s, 3, 11, 7, 11) }
+        106 => { seg(mut s, 6, 2, 6, 2) ; poly(mut s, [(5, 5), (6, 5), (6, 13), (5, 14), (3, 14)]) }
+        107 => { seg(mut s, 2, 2, 2, 11) ; poly(mut s, [(8, 5), (2, 8), (8, 11)]) }
+        108 => { poly(mut s, [(4, 2), (5, 2), (5, 11)]) ; seg(mut s, 3, 11, 7, 11) }
+        109 => { seg(mut s, 1, 5, 1, 11) ; poly(mut s, [(1, 6), (2, 5), (4, 5), (5, 6), (5, 11)]) ; poly(mut s, [(5, 6), (6, 5), (8, 5), (9, 6), (9, 11)]) }
+        110 => { seg(mut s, 2, 5, 2, 11) ; poly(mut s, [(2, 6), (3, 5), (7, 5), (8, 6), (8, 11)]) }
+        111 => { poly(mut s, [(3, 5), (7, 5), (8, 6), (8, 10), (7, 11), (3, 11), (2, 10), (2, 6), (3, 5)]) }
+        112 => { seg(mut s, 2, 5, 2, 14) ; poly(mut s, [(2, 6), (3, 5), (7, 5), (8, 6), (8, 10), (7, 11), (3, 11), (2, 10)]) }
+        113 => { seg(mut s, 8, 5, 8, 14) ; poly(mut s, [(8, 6), (7, 5), (3, 5), (2, 6), (2, 10), (3, 11), (7, 11), (8, 10)]) }
+        114 => { seg(mut s, 2, 5, 2, 11) ; poly(mut s, [(2, 7), (4, 5), (8, 5)]) }
+        115 => { poly(mut s, [(8, 6), (7, 5), (3, 5), (2, 6), (2, 7), (3, 8), (7, 8), (8, 9), (8, 10), (7, 11), (3, 11), (2, 10)]) }
+        116 => { poly(mut s, [(4, 3), (4, 10), (5, 11), (7, 11)]) ; seg(mut s, 2, 5, 7, 5) }
+        117 => { poly(mut s, [(2, 5), (2, 10), (3, 11), (7, 11), (8, 10), (8, 5)]) ; seg(mut s, 8, 10, 8, 11) }
+        118 => { poly(mut s, [(2, 5), (5, 11), (8, 5)]) }
+        119 => { poly(mut s, [(1, 5), (3, 11), (5, 7), (7, 11), (9, 5)]) }
+        120 => { seg(mut s, 2, 5, 8, 11) ; seg(mut s, 8, 5, 2, 11) }
+        121 => { poly(mut s, [(2, 5), (5, 11), (8, 5)]) ; poly(mut s, [(5, 11), (4, 14), (2, 14)]) }
+        122 => { poly(mut s, [(2, 5), (8, 5), (2, 11), (8, 11)]) }
+        // { | } ~
+        123 => { poly(mut s, [(7, 1), (5, 2), (5, 6), (3, 7), (5, 8), (5, 11), (7, 12)]) }
+        124 => { seg(mut s, 5, 1, 5, 12) }
+        125 => { poly(mut s, [(3, 1), (5, 2), (5, 6), (7, 7), (5, 8), (5, 11), (3, 12)]) }
+        126 => { poly(mut s, [(1, 7), (3, 5), (7, 8), (9, 6)]) }
+        // ° (U+00B0, cell 95)
+        176 => { poly(mut s, [(4, 2), (6, 2), (7, 3), (7, 5), (6, 6), (4, 6), (3, 5), (3, 3), (4, 2)]) }
+        _ => {}
+    }
+    s
+}
+
+/// Rasterizes one glyph's SDF into atlas cell `idx`.
+priv fn paint_glyph(mut out: Vec<u8>, code: u32, idx: u32) {
+    let segs = glyph_segments(code)
+    if segs.is_empty() { return }
+    let inv_w = 2.0 / CELL_W.to_f32()
+    let inv_h = 3.0 / CELL_H.to_f32()
+    let ox = (idx % ATLAS_COLS) * CELL_W
+    let oy = (idx / ATLAS_COLS) * CELL_H
+    for py in 0..CELL_H {
+        let y = (py.to_f32() + 0.5) * inv_h
+        let row = (oy + py).to_u64() * ATLAS_W.to_u64() + ox.to_u64()
+        for px in 0..CELL_W {
+            let x = (px.to_f32() + 0.5) * inv_w
+            let best: f32 = 10.0
+            let k: u64 = 0
+            while k < segs.len() {
+                let d = dist_seg(x, y, segs[k], segs[k + 1], segs[k + 2], segs[k + 3])
+                if d < best { best = d }
+                k += 4
+            }
+            let norm = (0.5 + (STROKE_R - best) / (2.0 * SDF_SPREAD)).clamp(0.0, 1.0)
+            if norm > 0.0 { out[row + px.to_u64()] = (norm * 255.0 + 0.5).to_u8() }
+        }
+    }
+}
+
+/// Builds the full `ATLAS_W x ATLAS_H` single-channel R8 SDF atlas covering ASCII 32..126 and `°`.
+fn build_sign_atlas() -> Vec<u8> {
+    let out: Vec<u8> = Vec.filled((ATLAS_W * ATLAS_H).to_u64(), 0u8)
+    for code in 33..=126u32 { paint_glyph(mut out, code, code - 32) }
+    paint_glyph(mut out, 176, 95)
+    out
+}

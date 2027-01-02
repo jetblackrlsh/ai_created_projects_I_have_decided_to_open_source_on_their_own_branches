@@ -1,0 +1,243 @@
+/// Textures for the GPU, made off the main thread: PNG or JPEG bytes in, every mip level out.
+///
+/// A job and its result are plain bytes, so any pool thread or browser worker
+/// can run them. Pixels are big (a 4096 texture with its mips is 85 MB): hand the result to the GPU
+/// from the buffer it arrives in, and show the game only its first `HEAD` bytes.
+///
+/// Result, as little-endian u32: JOB_TEXTURE, ticket, format, width, height, levels, error, 0; then
+/// for each level its byte offset, width, height, 0. Pixels follow at `HEAD`: 4 bytes each, rows from
+/// the top, tightly packed, alpha not multiplied in.
+namespace texture
+
+/// The first word of a job and of its result. Other packages have other numbers.
+pub const JOB_TEXTURE: u32 = 3
+pub const HEAD: u64 = 256
+/// The largest side; the smallest every WebGPU device must take.
+pub const MAX_SIDE: u32 = 8192
+
+/// Largest sides to ask for: on desktop, in a browser, and in a browser on its high setting.
+pub const DESKTOP_SIDE: u32 = 2048
+pub const BROWSER_SIDE: u32 = 1024
+pub const BROWSER_HIGH_SIDE: u32 = 2048
+
+/// What the pixels mean, which decides how they are averaged into smaller levels.
+@derive(Copy, Eq, Show)
+pub enum Use {
+    /// Colours, in sRGB: averaged as light.
+    Color
+    /// Directions: averaged, then made one long again.
+    Normal
+    /// Roughness, metal, occlusion: averaged as they are.
+    Data
+}
+
+/// Codes shared with the package `render`.
+pub const RGBA8: u32 = 1
+pub const RGBA8_SRGB: u32 = 2
+
+/// Why there are no pixels.
+pub const FINE: u32 = 0
+pub const BAD_JOB: u32 = 1
+pub const BAD_IMAGE: u32 = 2
+pub const TOO_BIG: u32 = 3
+
+pub struct Level { pub offset: u64, pub width: u32, pub height: u32 }
+/// The head of a result.
+pub struct Info { pub ticket: u32, pub format: u32, pub width: u32, pub height: u32, pub levels: Vec<Level>, pub error: u32 }
+
+/// `ticket` comes back with the result; keep it unique among jobs under way. `max_side` 0 keeps the size; otherwise the image is halved
+/// until it fits, so the result can be smaller than asked for a size that is not a power of two.
+pub fn job(ticket: u32, encoded: [u8], use_as: Use, max_side: u32) -> Vec<u8> {
+    let b = std.bytes.Bytes.with_capacity(16 + encoded.len())
+    b.push_u32_le(JOB_TEXTURE)
+    b.push_u32_le(ticket)
+    b.push_u32_le(match use_as { .Color => 0, .Normal => 1, .Data => 2 })
+    b.push_u32_le(max_side)
+    b.push_bytes(encoded)
+    std.bytes.Bytes.into_vec(move b)
+}
+
+/// Decodes and makes the mips. Always returns a head; look at `Info.error`.
+pub fn run_job(job: [u8]) -> Vec<u8> {
+    if job.len() < 16 || word(job, 0) != JOB_TEXTURE || word(job, 2) > 2 { return failed(0, BAD_JOB) }
+    let ticket = word(job, 1)
+    let use_as: Use = if word(job, 2) == 0 { .Color } else if word(job, 2) == 1 { .Normal } else { .Data }
+    let max_side = word(job, 3)
+    let encoded = job[16..]
+    let caps = image.Caps { max_pixels: MAX_SIDE.to_u64() * MAX_SIDE.to_u64(), max_chunks: 65536 }
+    let h = image.inspect(encoded, caps) catch {
+        image.Error.PixelLimit { .. } => return failed(ticket, TOO_BIG),
+        _ => return failed(ticket, BAD_IMAGE),
+    }
+    if h.w > MAX_SIDE || h.h > MAX_SIDE { return failed(ticket, TOO_BIG) }
+    if h.w == 0 || h.h == 0 || !could_hold(encoded, h) { return failed(ticket, BAD_IMAGE) }
+
+    // One buffer for everything: the head, then the pixels right behind it, with room for the mips. An
+    // image that gets halved first leaves more than enough room for them.
+    let (w, t) = (h.w, h.h)
+    let halved = max_side > 0 && (w > max_side || t > max_side)
+    let out: Vec<u8> = Vec.with_capacity(HEAD + if halved { w.to_u64() * t.to_u64() * 4 } else { chain_bytes(w, t) })
+    for _ in 0..HEAD { out.push(0) }
+    let _ = image.decode_into(encoded, caps, mut out) catch { _ => return failed(ticket, BAD_IMAGE) }
+    if out.len() != HEAD + w.to_u64() * t.to_u64() * 4 { return failed(ticket, BAD_IMAGE) }
+    let alpha = h.has_alpha && any_clear(out[HEAD..])
+    let to_srgb: Vec<u8> = if use_as == .Color { linear_table() } else { [] }
+    while max_side > 0 && (w > max_side || t > max_side) {
+        shrink(mut out, HEAD, w, t, HEAD, use_as, alpha, to_srgb)
+        w = half(w)
+        t = half(t)
+        out.truncate(HEAD + w.to_u64() * t.to_u64() * 4)
+    }
+
+    let levels: Vec<Level> = [Level { offset: HEAD, width: w, height: t }]
+    while w > 1 || t > 1 {
+        let from = levels[levels.len() - 1].offset
+        let to = out.len()
+        let (hw, ht) = (half(w), half(t))
+        for _ in 0..hw.to_u64() * ht.to_u64() { for _ in 0..4u64 { out.push(0) } }
+        shrink(mut out, from, w, t, to, use_as, alpha, to_srgb)
+        w = hw
+        t = ht
+        levels.push(Level { offset: to, width: w, height: t })
+    }
+    put_head(mut out, ticket, if use_as == .Color { RGBA8_SRGB } else { RGBA8 }, levels, FINE)
+    out
+}
+
+/// Whether so few bytes can hold an image of the size they claim. WebAssembly's memory never shrinks, so
+/// a file that lies has to be refused before there is room for its pixels.
+priv fn could_hold(encoded: [u8], h: image.Header) -> bool {
+    let pixels = h.w.to_u64() * h.h.to_u64()
+    match h.format {
+        // deflate makes at most 1032 bytes out of one; byte 24 is the bits per channel
+        .Png => encoded.len() > 24 && pixels * h.channels.to_u64() * encoded[24].to_u64() / 8 <= encoded.len() * 1032,
+        // every 8x8 block takes a bit or more, or half a bit where the channels' sizes differ most
+        .Jpeg => pixels <= encoded.len() * 1024,
+        _ => false,
+    }
+}
+
+/// Reads a result's head; `.None` for bytes that are not one. `head` may be just the first HEAD bytes.
+pub fn read_head(head: [u8]) -> Option<Info> {
+    if head.len() < HEAD || word(head, 0) != JOB_TEXTURE || word(head, 5) > 14 { return .None }
+    let levels: Vec<Level> = []
+    for i in 0..word(head, 5).to_u64() {
+        levels.push(Level { offset: word(head, 8 + i * 4).to_u64(), width: word(head, 9 + i * 4), height: word(head, 10 + i * 4) })
+    }
+    .Some(Info { ticket: word(head, 1), format: word(head, 2), width: word(head, 3), height: word(head, 4), levels, error: word(head, 6) })
+}
+
+priv fn word(b: [u8], i: u64) -> u32 {
+    let at = i * 4
+    b[at].to_u32() | (b[at + 1].to_u32() << 8) | (b[at + 2].to_u32() << 16) | (b[at + 3].to_u32() << 24)
+}
+
+priv fn put_word(mut b: Vec<u8>, i: u64, v: u32) { for k in 0..4u64 { b[i * 4 + k] = ((v >> (k * 8).to_u32()) & 255).to_u8() } }
+
+priv fn failed(ticket: u32, why: u32) -> Vec<u8> {
+    let out: Vec<u8> = Vec.filled(HEAD, 0u8)
+    put_head(mut out, ticket, 0, [], why)
+    out
+}
+
+priv fn put_head(mut out: Vec<u8>, ticket: u32, format: u32, levels: Vec<Level>, why: u32) {
+    put_word(mut out, 0, JOB_TEXTURE)
+    put_word(mut out, 1, ticket)
+    put_word(mut out, 2, format)
+    if levels.len() > 0 {
+        put_word(mut out, 3, levels[0].width)
+        put_word(mut out, 4, levels[0].height)
+    }
+    put_word(mut out, 5, levels.len().to_u32())
+    put_word(mut out, 6, why)
+    for i in 0..levels.len() {
+        put_word(mut out, 8 + i * 4, levels[i].offset.to_u32())
+        put_word(mut out, 9 + i * 4, levels[i].width)
+        put_word(mut out, 10 + i * 4, levels[i].height)
+    }
+}
+
+@inline
+priv fn half(v: u32) -> u32 { if v > 1 { v / 2 } else { 1 } }
+
+priv fn chain_bytes(w0: u32, h0: u32) -> u64 {
+    let (w, h, sum) = (w0, h0, w0.to_u64() * h0.to_u64())
+    while w > 1 || h > 1 {
+        w = half(w)
+        h = half(h)
+        sum += w.to_u64() * h.to_u64()
+    }
+    sum * 4
+}
+
+priv fn any_clear(b: [u8]) -> bool {
+    let i = 3u64
+    while i < b.len() {
+        if b[i] != 255 { return true }
+        i += 4
+    }
+    false
+}
+
+/// Linear light, 0..65535, back to the nearest sRGB byte.
+priv fn linear_table() -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(65536)
+    let s = 0u64
+    for v in 0..65536u32 {
+        while s < 255 && v * 2 > TO_LINEAR[s] + TO_LINEAR[s + 1] { s += 1 }
+        out.push(s.to_u8())
+    }
+    out
+}
+
+/// Averages each 2x2 block of the level at `from` into one pixel at `to`. `to` may be `from`: the
+/// writing never overtakes the reading. The last row or column of an odd size is left out.
+priv fn shrink(mut b: Vec<u8>, from: u64, w: u32, h: u32, to: u64, use_as: Use, alpha: bool, to_srgb: [u8]) {
+    let (hw, hh) = (half(w).to_u64(), half(h).to_u64())
+    let row = w.to_u64() * 4
+    let right = if w > 1 { 4u64 } else { 0 }
+    let down = if h > 1 { row } else { 0 }
+    let o = to
+    for y in 0..hh {
+        let i = from + y * 2 * row
+        for _ in 0..hw {
+            let (p, q, r, s) = (i, i + right, i + down, i + down + right)
+            match use_as {
+                .Color => {
+                    if alpha { average_clear(mut b, p, q, r, s, o, to_srgb) } else {
+                        for k in 0..3u64 {
+                            let sum = TO_LINEAR[b[p + k].to_u64()] + TO_LINEAR[b[q + k].to_u64()] + TO_LINEAR[b[r + k].to_u64()] + TO_LINEAR[b[s + k].to_u64()]
+                            b[o + k] = to_srgb[((sum + 2) >> 2).to_u64()]
+                        }
+                        b[o + 3] = 255
+                    }
+                },
+                .Data => {
+                    for k in 0..4u64 { b[o + k] = ((b[p + k].to_u32() + b[q + k].to_u32() + b[r + k].to_u32() + b[s + k].to_u32() + 2) >> 2).to_u8() }
+                },
+                .Normal => {
+                    let v: [f32; 3] = [0.0, 0.0, 0.0]
+                    for k in 0..3u64 { v[k] = (b[p + k].to_i32() + b[q + k].to_i32() + b[r + k].to_i32() + b[s + k].to_i32() - 510).to_f32() }
+                    let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+                    let scale: f32 = if l < 1.0 { 0.0 } else { 127.5 / l }
+                    for k in 0..3u64 { b[o + k] = (v[k] * scale + 128.0).to_u8() }
+                    b[o + 3] = 255
+                },
+            }
+            i += right * 2
+            o += 4
+        }
+    }
+}
+
+/// Colours weighted by how solid they are, so that hidden colours don't bleed in.
+priv fn average_clear(mut b: Vec<u8>, p: u64, q: u64, r: u64, s: u64, o: u64, to_srgb: [u8]) {
+    let (a0, a1, a2, a3) = (b[p + 3].to_u64(), b[q + 3].to_u64(), b[r + 3].to_u64(), b[s + 3].to_u64())
+    let all = a0 + a1 + a2 + a3
+    for k in 0..3u64 {
+        let (c0, c1, c2, c3) = (TO_LINEAR[b[p + k].to_u64()].to_u64(), TO_LINEAR[b[q + k].to_u64()].to_u64(), TO_LINEAR[b[r + k].to_u64()].to_u64(), TO_LINEAR[b[s + k].to_u64()].to_u64())
+        let mean = if all == 0 { (c0 + c1 + c2 + c3) / 4 } else { (c0 * a0 + c1 * a1 + c2 * a2 + c3 * a3 + all / 2) / all }
+        b[o + k] = to_srgb[mean]
+    }
+    b[o + 3] = ((all + 2) / 4).to_u8()
+}

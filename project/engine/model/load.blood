@@ -1,0 +1,759 @@
+/// Turns a .glb file into a `Model`.
+///
+/// It reads what our files use, and names anything else in the error. Used today: one buffer,
+/// packed accessors (sparse ones for morph targets), triangle lists with indices, one skin per file, four joints a
+/// vertex, morph targets with positions and normals, STEP / LINEAR / CUBICSPLINE clips, PNG and
+/// JPEG images inside the file, KHR_materials_specular, two uv sets and vertex colours.
+/// Also read, for the richer models to come: tangents, occlusion and emissive maps, alpha modes,
+/// strided accessors, 16-bit joints and weights.
+/// Refused: compressed meshes, files split over several parts, node matrices,
+/// more than four joints a vertex, cameras, lights and any other extension.
+namespace model
+
+/// Running totals, so that a small file can't ask for unbounded memory or time. `bytes` counts all
+/// that the model keeps besides its images, up to `most`.
+priv struct Used { most: u64, bytes: u64 = 0, vertices: u64 = 0, indices: u64 = 0, morph_floats: u64 = 0, clip_floats: u64 = 0, image_bytes: u64 = 0, looks: u64 = 0 }
+
+/// Call before making room for something as large as the file says.
+priv fn keep(mut u: Used, bytes: u64) fails { LoadError } { take(mut u.bytes, bytes, u.most, "bytes once unpacked")? }
+
+priv fn unsupported(what: str) -> LoadError { LoadError.Unsupported { what: what.clone() } }
+
+/// Adds to a total and checks its limit.
+priv fn take(mut total: u64, more: u64, limit: u64, what: str) fails { LoadError } {
+    total += more
+    if total > limit { fail .TooBig { what: what.clone(), got: total, limit } }
+}
+
+pub fn load(bytes: [u8], options: LoadOptions) -> Model fails { LoadError } {
+    if !(options.bake_fps >= 1.0 && options.bake_fps <= 240.0) { fail invalid("bake_fps must be from 1 to 240") }
+    let at = find_chunks(bytes)?
+    let doc = std.json.Doc.parse_bytes_with(bytes[at.json_at..at.json_end], max_depth: 32) catch {
+        e => fail .BadJson { at: at.json_at + e.offset() },
+    }
+    let root = doc.root()
+    if !root.is_object() { fail invalid("the JSON part is not an object") }
+    let loose = options.from_anywhere
+    check_header(root, loose)?
+
+    let nothing = std.json.Doc.parse("[]") catch { _ => fail .BadJson { at: 0 } }
+    let accessors = root.get("accessors") ?? nothing.root()
+    let views = root.get("bufferViews") ?? nothing.root()
+    let src = Source { accessors, views, bin: bytes[at.bin_at..at.bin_end], loose, laid: if loose { read_laid(root.get("materials") ?? nothing.root())? } else { [] } }
+
+    let node_list = root.get("nodes") ?? nothing.root()
+    let mesh_list = root.get("meshes") ?? nothing.root()
+    let skin_list = root.get("skins") ?? nothing.root()
+    let clip_list = root.get("animations") ?? nothing.root()
+    let material_list = root.get("materials") ?? nothing.root()
+    let texture_list = root.get("textures") ?? nothing.root()
+    let image_list = root.get("images") ?? nothing.root()
+    let sampler_list = root.get("samplers") ?? nothing.root()
+
+    let used = Used { most: std.num.min(FREE_BYTES + bytes.len() * MOST_GROWTH, MAX_BYTES) }
+    let images = read_images(src, image_list, mut used)?
+    let textures = read_textures(texture_list, sampler_list, images.len())?
+    let materials = read_materials(material_list, texture_list.len(), loose)?
+    label_images(materials, textures, mut images, loose)?
+    let meshes: Vec<Mesh> = []
+    for i in 0..mesh_list.len() { meshes.push(read_mesh(src, item(mesh_list, i, "mesh")?, materials.len(), mut used)?) }
+
+    if node_list.len() > MAX_NODES { fail .TooBig { what: "nodes", got: node_list.len(), limit: MAX_NODES } }
+    let (nodes, place) = read_nodes(node_list, meshes, skin_list.len(), loose)?
+    if loose { leave_out_other_scenes(root, node_list, place, mut nodes)? }
+    let morph_count = 0u64
+    for n in mut nodes {
+        n.first_morph = morph_count
+        if n.mesh is .Some(m) { take(mut morph_count, meshes[m].morphs.len(), MAX_NODES, "morph weights")? }
+    }
+    let skins: Vec<Skin> = []
+    for i in 0..skin_list.len() { skins.push(read_skin(src, item(skin_list, i, "skin")?, place, mut used)?) }
+    for n in nodes { check_skinned(n, meshes, skins)? }
+    let m = Model { nodes, meshes, skins, clips: [], materials, textures, images, morph_count }
+    for i in 0..clip_list.len() {
+        let c = read_clip(src, item(clip_list, i, "animation")?, m, place, options, mut used)?
+        if loose && c.name == "" { c.name = "clip ${i + 1}" }
+        if m.find_clip(c.name).is_some() {
+            if !loose { fail invalid("two animations are called ${c.name}") }
+            let (name, k) = (c.name.clone(), 2u64)
+            while m.find_clip("$name $k").is_some() { k += 1 }
+            c.name = "$name $k"
+        }
+        m.clips.push(move c)
+    }
+    if m.nodes.len() * m.clips.len() > MAX_NODES * 64 { fail .TooBig { what: "nodes times clips", got: m.nodes.len() * m.clips.len(), limit: MAX_NODES * 64 } }
+    if options.drop_still_tracks { drop_still(m.nodes, mut m.clips) }
+    share_tracks(mut m, mut used)?
+    measure(mut m)?
+    for i in 0..m.clips.len() { m.clips[i].bounds = clip_bounds(m, i, mut used)? }
+    m
+}
+
+priv fn check_header(root: std.json.DocNode, loose: bool) fails { LoadError } {
+    let .Some(asset) = root.get("asset") else { fail invalid("asset is missing") }
+    if !text_or_empty(asset, "version")?.starts_with("2.") { fail unsupported("a glTF version other than 2") }
+    if root.get("cameras").is_some() && !loose { fail unsupported("cameras") }
+    for key in ["extensionsUsed", "extensionsRequired"] {
+        let .Some(list) = root.get(key) else { continue }
+        if !list.is_array() { fail invalid("$key is not a list") }
+        if loose && key == "extensionsUsed" { continue }
+        for i in 0..list.len() {
+            let .Some(name) = list.at(i) else { break }
+            let known = name.as_str() ?? ""
+            // read here, so a file may call them necessary
+            if known != "KHR_materials_specular" && !(loose && (known == "KHR_mesh_quantization" || known == "KHR_texture_transform" || known == OLDER)) { fail unsupported("extension ${name.encode()}") }
+        }
+    }
+    for key in ["accessors", "bufferViews", "nodes", "meshes", "skins", "animations", "materials", "textures", "images", "samplers", "scenes", "buffers"] {
+        let .Some(list) = root.get(key) else { continue }
+        if !list.is_array() { fail invalid("$key is not a list") }
+    }
+    if root.get("scenes") is .Some(s) && s.len() > 1 && !loose { fail unsupported("more than one scene") }
+    if root.get("buffers") is .Some(b) {
+        if b.len() > 1 { fail unsupported("more than one buffer") }
+        if b.at(0) is .Some(only) && only.get("uri").is_some() { fail unsupported("data outside the file") }
+    }
+}
+
+// --- nodes and skins ---
+
+/// The nodes, parents first, and where each of the file's nodes went.
+priv fn read_nodes(list: std.json.DocNode, meshes: Vec<Mesh>, skins: u64, loose: bool) -> (Vec<Node>, Vec<u64>) fails { LoadError } {
+    let n = list.len()
+    let none = std.u64.MAX
+    let parent: Vec<u64> = Vec.filled(n, none)
+    let children: Vec<Vec<u64>> = []
+    for i in 0..n {
+        let kids: Vec<u64> = []
+        if item(list, i, "node")?.get("children") is .Some(c) {
+            if !c.is_array() { fail invalid("children is not a list") }
+            for k in 0..c.len() {
+                let .Some(v) = c.at(k) else { break }
+                let kid = as_index(v, "child", n)?
+                if parent[kid] != none { fail invalid("node ${kid} has two parents") }
+                parent[kid] = i
+                kids.push(kid)
+            }
+        }
+        children.push(move kids)
+    }
+    let order: Vec<u64> = []
+    for i in 0..n { if parent[i] == none { order.push(i) } }
+    let next = 0u64
+    while next < order.len() {
+        let i = order[next]
+        for k in children[i] { order.push(k) }
+        next += 1
+    }
+    if order.len() != n { fail invalid("a node is its own ancestor") }
+    let place: Vec<u64> = Vec.filled(n, 0u64)
+    for k in 0..n { place[order[k]] = k }
+
+    let nodes: Vec<Node> = Vec.with_capacity(n)
+    for i in order {
+        let j = item(list, i, "node")?
+        if j.get("matrix").is_some() && !loose { fail unsupported("nodes placed by a matrix") }
+        if j.get("weights").is_some() && !loose { fail unsupported("morph weights on a node") }
+        let mesh = index_at(j, "mesh", meshes.len())?
+        let up = parent[i]
+        nodes.push(Node {
+            // one without a name couldn't be spoken of: a joint that has to look somewhere
+            name: name_or(text_or_empty(j, "name")?, i, loose), parent: if up == none { .None } else { .Some(place[up]) }, rest: read_rest(j)?
+            mesh, skin: index_at(j, "skin", skins)?, first_morph: 0, extras: extras_of(j)
+        })
+    }
+    (nodes, place)
+}
+
+priv fn name_or(name: str, i: u64, loose: bool) -> str { if loose && name.is_empty() { "node ${i}" } else { name.clone() } }
+
+priv fn read_rest(j: std.json.DocNode) -> Trs fails { LoadError } {
+    if j.get("matrix").is_some() { return rest_of_matrix(j)? }
+    let t: [f32; 3] = [0.0, 0.0, 0.0]
+    let r: [f32; 4] = [0.0, 0.0, 0.0, 1.0]
+    let s: [f32; 3] = [1.0, 1.0, 1.0]
+    floats_into(j, "translation", mut t)?
+    floats_into(j, "rotation", mut r)?
+    floats_into(j, "scale", mut s)?
+    let given = Quat { x: r[0], y: r[1], z: r[2], w: r[3] }
+    let turn = unit(given)?
+    Trs { move_by: Vec3 { x: t[0], y: t[1], z: t[2] }, turn, scale: Vec3 { x: s[0], y: s[1], z: s[2] } }
+}
+
+/// A place given as a matrix, column by column. What it is slanted by, which no joint can be, is lost.
+priv fn rest_of_matrix(j: std.json.DocNode) -> Trs fails { LoadError } {
+    let m: [f32; 16] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+    floats_into(j, "matrix", mut m)?
+    let (x, y, z) = (Vec3 { x: m[0], y: m[1], z: m[2] }, Vec3 { x: m[4], y: m[5], z: m[6] }, Vec3 { x: m[8], y: m[9], z: m[10] })
+    let (sx, sy, sz) = (x.length(), y.length(), z.length())
+    let whole: f32 = x.cross(y).dot(z)
+    if !(sx > 0.0000001 && sy > 0.0000001 && sz > 0.0000001) || !(whole.abs() > 0.00001 * sx * sy * sz) { fail invalid("a node that is squeezed to nothing") }
+    // a mirrored one keeps that in its scale
+    if whole < 0.0 { sx = -sx }
+    let (a, b) = (x.over(sx), y.over(sy).minus(x.over(sx).times(x.over(sx).dot(y.over(sy)))).normalized())
+    let turn = turn_of(a, b, a.cross(b))
+    Trs { move_by: Vec3 { x: m[12], y: m[13], z: m[14] }, turn, scale: Vec3 { x: sx, y: sy, z: sz } }
+}
+/// The turn that brings the three axes there; the largest of the four numbers is worked out first, so that nothing is divided by almost nothing.
+priv fn turn_of(x: Vec3, y: Vec3, z: Vec3) -> Quat {
+    let q = if x.x + y.y + z.z > 0.0 {
+        let s: f32 = (1.0 + x.x + y.y + z.z).sqrt() * 2.0
+        Quat { x: (y.z - z.y) / s, y: (z.x - x.z) / s, z: (x.y - y.x) / s, w: s * 0.25 }
+    } else if x.x > y.y && x.x > z.z {
+        let s: f32 = (1.0 + x.x - y.y - z.z).sqrt() * 2.0
+        Quat { x: s * 0.25, y: (y.x + x.y) / s, z: (z.x + x.z) / s, w: (y.z - z.y) / s }
+    } else if y.y > z.z {
+        let s: f32 = (1.0 + y.y - x.x - z.z).sqrt() * 2.0
+        Quat { x: (y.x + x.y) / s, y: s * 0.25, z: (z.y + y.z) / s, w: (z.x - x.z) / s }
+    } else {
+        let s: f32 = (1.0 + z.z - x.x - y.y).sqrt() * 2.0
+        Quat { x: (z.x + x.z) / s, y: (z.y + y.z) / s, z: s * 0.25, w: (x.y - y.x) / s }
+    }
+    q.normalized()
+}
+
+/// Only what the file's own scene shows is drawn. Joints that lie elsewhere stay, without their meshes.
+priv fn leave_out_other_scenes(root: std.json.DocNode, list: std.json.DocNode, place: Vec<u64>, mut nodes: Vec<Node>) fails { LoadError } {
+    let .Some(scenes) = root.get("scenes") else { return }
+    if scenes.len() == 0 { return }
+    let shown: Vec<bool> = Vec.filled(nodes.len(), false)
+    // a scene without nodes shows nothing
+    if item(scenes, index_at(root, "scene", scenes.len())? ?? 0, "scene")?.get("nodes") is .Some(tops) {
+        if !tops.is_array() { fail invalid("nodes is not a list") }
+        for i in 0..tops.len() { if tops.at(i) is .Some(v) { shown[place[as_index(v, "node", list.len())?]] = true } }
+    }
+    // parents come before their children
+    for i in 0..nodes.len() {
+        if nodes[i].parent is .Some(p) { if shown[p] { shown[i] = true } }
+        if !shown[i] { nodes[i].mesh = .None ; nodes[i].skin = .None }
+    }
+}
+
+/// A turn from the file, made exactly one long. One that is nowhere near that is an error.
+priv fn unit(q: Quat) -> Quat fails { LoadError } {
+    let l = q.dot(q)
+    if !(l > 0.5 && l < 2.0) { fail invalid("a turn that is not a unit quaternion") }
+    q.normalized()
+}
+
+priv fn read_skin(src: Source, j: std.json.DocNode, place: Vec<u64>, mut used: Used) -> Skin fails { LoadError } {
+    let .Some(list) = j.get("joints") else { fail invalid("a skin without joints") }
+    let n = list.len()
+    if !list.is_array() || n == 0 { fail invalid("a skin without joints") }
+    if n > MAX_JOINTS { fail .TooBig { what: "joints in a skin", got: n, limit: MAX_JOINTS } }
+    keep(mut used, n * 80)?
+    let joints: Vec<u64> = []
+    for i in 0..n {
+        let .Some(v) = list.at(i) else { break }
+        joints.push(place[as_index(v, "joint", place.len())?])
+    }
+    let .Some(ib) = j.get("inverseBindMatrices") else {
+        if !src.loose { fail unsupported("a skin without inverse bind matrices") }
+        // glTF: then the vertices are given in the joints' own places
+        return Skin { joints, inverse_bind: Vec.filled(n, Affine.identity()), reach: Vec.filled(n, Box3 {}) }
+    }
+    let v = read_floats(src, as_count(ib, "inverseBindMatrices")?, 16, n, "inverseBindMatrices")?
+    let inverse_bind: Vec<Affine> = []
+    for i in 0..n {
+        // the file stores columns
+        let a = Affine.identity()
+        for r in 0..3u64 { for c in 0..4u64 { a.m[r * 4 + c] = v[i * 16 + c * 4 + r] } }
+        inverse_bind.push(a)
+    }
+    Skin { joints, inverse_bind, reach: Vec.filled(n, Box3 {}) }
+}
+
+priv fn check_skinned(n: Node, meshes: Vec<Mesh>, skins: Vec<Skin>) fails { LoadError } {
+    let .Some(mi) = n.mesh else {
+        if n.skin.is_some() { fail invalid("a skin without a mesh") }
+        return
+    }
+    let skin = meshes[mi].skin.view_of()
+    let .Some(si) = n.skin else {
+        if skin.len() > 0 { fail invalid("a skinned mesh without a skin") }
+        return
+    }
+    if skin.len() == 0 { fail invalid("a skin on a mesh that has no joints") }
+    let joints = skins[si].joints.len()
+    for v in 0..skin.len() / SKIN_BYTES {
+        for k in 0..4u64 {
+            if skin[v * SKIN_BYTES + k].to_u64() >= joints { fail invalid("a vertex uses a joint that does not exist") }
+        }
+    }
+}
+
+/// Fills `Skin.reach` from every vertex each joint moves, and `Primitive.bounds`, both as far as the
+/// morphs can go. Also refuses numbers so large that a pose would overflow.
+priv fn measure(mut m: Model) fails { LoadError } {
+    let ranges = morph_ranges(m)
+    for i in 0..m.meshes.len() {
+        if m.meshes[i].morphs.len() == 0 { continue }
+        for p in 0..m.meshes[i].primitives.len() {
+            let (first, n) = (m.meshes[i].primitives[p].first_vertex, m.meshes[i].primitives[p].vertex_count)
+            let box = Box3 {}
+            for v in first..first + n { box.add_box(vertex_box(m.meshes[i], ranges[i], v)) }
+            m.meshes[i].primitives[p].bounds = box
+        }
+    }
+    for n in m.nodes {
+        let (.Some(mi), .Some(si)) = (n.mesh, n.skin) else { continue }
+        let mesh = m.meshes[mi]
+        for v in 0..mesh.verts.len() / VERT_FLOATS {
+            let box = vertex_box(mesh, ranges[mi], v)
+            for k in 0..4u64 {
+                let o = v * SKIN_BYTES
+                if le16(mesh.skin, o + 4 + k * 2) == 0 { continue }
+                let joint = mesh.skin[o + k].to_u64()
+                let there = box.moved(m.skins[si].inverse_bind[joint])
+                m.skins[si].reach[joint].add_box(there)
+            }
+        }
+    }
+    let places: Vec<Affine> = []
+    m.places(m.rest_pose(), mut places)
+    if !fits(m, places) { fail invalid("numbers too large to pose") }
+}
+
+/// Whether the numbers stay small enough with the nodes there that nothing overflows, however the
+/// clips are mixed. A thousand million metres is plenty.
+priv fn fits(m: Model, places: [Affine]) -> bool {
+    for a in places { for v in a.m { if !(v.abs() < FAR) { return false } } }
+    for s in m.skins {
+        for a in s.inverse_bind { for v in a.m { if !(v.abs() < FAR) { return false } } }
+        for b in s.reach { if !b.fits() { return false } }
+    }
+    for x in m.meshes { for p in x.primitives { if !p.bounds.fits() { return false } } }
+    m.bounds(places).fits()
+}
+priv const FAR: f32 = 1000000000.0
+/// Morph weights too, even of a morph that moves nothing: mixing takes differences between them.
+priv fn near_weights(w: [f32]) fails { LoadError } { for v in w { if !(v.abs() < FAR) { fail invalid("a morph weight too large to pose") } } }
+priv fn Box3.fits(b: Box3) -> bool {
+    if b.is_empty() { return true }
+    for v in [b.lo.x, b.lo.y, b.lo.z, b.hi.x, b.hi.y, b.hi.z] { if !(v.abs() < FAR) { return false } }
+    true
+}
+
+/// The lowest and highest weight of each mesh's morphs: 0 to 1, or further if the file goes there.
+priv fn morph_ranges(m: Model) -> Vec<Vec<(f32, f32)>> {
+    let out: Vec<Vec<(f32, f32)>> = []
+    for x in m.meshes { out.push([(std.num.min(t.weight, 0.0), std.num.max(t.weight, 1.0)) for t in x.morphs]) }
+    for c in m.clips {
+        for t in c.tracks {
+            let (.Morph(i), .Some(mesh)) = (t.path, m.nodes[t.node].mesh) else { continue }
+            let (lo, hi) = out[mesh][i]
+            for k in 0..t.keys {
+                lo = std.num.min(lo, c.values[t.first_value + k])
+                hi = std.num.max(hi, c.values[t.first_value + k])
+            }
+            out[mesh][i] = (lo, hi)
+        }
+    }
+    out
+}
+
+/// Where a vertex can be before skinning, with each morph weight anywhere in its range.
+priv fn vertex_box(mesh: Mesh, ranges: Vec<(f32, f32)>, v: u64) -> Box3 {
+    let lo = vec_at(mesh.verts, v * VERT_FLOATS)
+    let hi = lo
+    for i in 0..mesh.morphs.len() {
+        let d = vec_at(mesh.morphs[i].positions, v * 3)
+        let (a, b) = (d.times(ranges[i].0), d.times(ranges[i].1))
+        lo = lo.plus(Vec3 { x: std.num.min(a.x, b.x), y: std.num.min(a.y, b.y), z: std.num.min(a.z, b.z) })
+        hi = hi.plus(Vec3 { x: std.num.max(a.x, b.x), y: std.num.max(a.y, b.y), z: std.num.max(a.z, b.z) })
+    }
+    Box3 { lo, hi }
+}
+
+// --- meshes ---
+
+priv fn read_mesh(src: Source, j: std.json.DocNode, materials: u64, mut used: Used) -> Mesh fails { LoadError } {
+    let .Some(list) = j.get("primitives") else { fail invalid("a mesh without primitives") }
+    if !list.is_array() || list.len() == 0 { fail invalid("a mesh without primitives") }
+    let out = Mesh { name: text_or_empty(j, "name")?, verts: [], skin: [], indices: [], tangents: [], uv1: [], colors: [], morphs: [], primitives: [] }
+    // the first that is drawn: points and lines have no morph targets
+    let k = 0u64
+    if src.loose { while k + 1 < list.len() && count_or(item(list, k, "primitive")?, "mode", 4)? < 4 { k += 1 } }
+    let head = item(list, k, "primitive")?
+    let morphs = if head.get("targets") is .Some(t) { t.len() } else { 0 }
+    if morphs > MAX_MORPHS { fail .TooBig { what: "morph targets in a mesh", got: morphs, limit: MAX_MORPHS } }
+    let weights: Vec<f32> = Vec.filled(morphs, 0.0f32)
+    floats_into(j, "weights", mut weights)?
+    near_weights(weights)?
+    for i in 0..morphs { out.morphs.push(Morph { name: target_name(j, i)?, weight: weights[i], positions: [], normals: [] }) }
+    for i in 0..list.len() { read_primitive(src, item(list, i, "primitive")?, materials, mut out, mut used)? }
+    out
+}
+
+/// Blender puts the names in the mesh's extras.
+priv fn target_name(mesh: std.json.DocNode, i: u64) -> str fails { LoadError } {
+    let .Some(extras) = mesh.get("extras") else { return "morph_${i}" }
+    let .Some(names) = extras.get("targetNames") else { return "morph_${i}" }
+    let .Some(name) = names.at(i) else { return "morph_${i}" }
+    let .Some(s) = name.as_str() else { fail invalid("targetNames has something that is not text") }
+    s
+}
+
+priv fn read_primitive(src: Source, j: std.json.DocNode, materials: u64, mut out: Mesh, mut used: Used) fails { LoadError } {
+    let mode = count_or(j, "mode", 4)?
+    // points and lines are no part of a body
+    if src.loose && mode < 4 { return }
+    if mode != 4 { fail unsupported("anything but triangle lists") }
+    if j.get("extensions").is_some() && !src.loose { fail unsupported("extensions on a mesh") }
+    let .Some(attributes) = j.get("attributes") else { fail invalid("a primitive without attributes") }
+    if !src.loose { check_attributes(attributes)? }
+
+    let position = accessor(src, need_count(attributes, "POSITION")?)?
+    if position.scalar != .F32 && !src.loose { fail unsupported("positions that are not floats") }
+    let n = position.count
+    let first = out.verts.len() / VERT_FLOATS
+    take(mut used.vertices, n, MAX_VERTICES, "vertices")?
+    // a stream that starts here is also filled for the vertices before
+    let size = n * VERT_FLOATS * 4
+    if attributes.get("JOINTS_0").is_some() { size += n * SKIN_BYTES }
+    if attributes.get("TANGENT").is_some() || out.tangents.len() > 0 { size += (first + n - out.tangents.len() / 4) * 16 }
+    if attributes.get("TEXCOORD_1").is_some() || out.uv1.len() > 0 { size += (first + n - out.uv1.len() / 2) * 8 }
+    if attributes.get("COLOR_0").is_some() || out.colors.len() > 0 { size += (first + n - out.colors.len() / 4) * 16 }
+    keep(mut used, size)?
+    let p = read_floats(src, need_count(attributes, "POSITION")?, 3, n, "POSITION")?
+    let bare = attributes.get("NORMAL").is_none()
+    if bare && !src.loose { fail unsupported("a mesh without normals") }
+    let nm: Vec<f32> = if attributes.get("NORMAL") is .Some(a) { read_floats(src, as_count(a, "NORMAL")?, 3, n, "NORMAL")? } else { Vec.filled(n * 3, 0.0f32) }
+    let uv: Vec<f32> = if attributes.get("TEXCOORD_0") is .Some(a) { read_floats(src, as_count(a, "TEXCOORD_0")?, 2, n, "TEXCOORD_0")? } else { Vec.filled(n * 2, 0.0f32) }
+    let laid = if index_at(j, "material", materials)? is .Some(i) && i < src.laid.len() { src.laid[i] } else { Laid {} }
+    if laid != (Laid {}) { lay(laid, mut uv) }
+    let bounds = Box3 {}
+    for v in 0..n {
+        let at = Vec3 { x: p[v * 3], y: p[v * 3 + 1], z: p[v * 3 + 2] }
+        bounds.add(at)
+        for k in 0..3u64 { out.verts.push(p[v * 3 + k]) }
+        for k in 0..3u64 { out.verts.push(nm[v * 3 + k]) }
+        for k in 0..2u64 { out.verts.push(uv[v * 2 + k]) }
+    }
+
+    // optional streams: start one, filled for the primitives before, when a primitive has it
+    if attributes.get("TANGENT") is .Some(a) {
+        while out.tangents.len() < first * 4 { out.tangents.push(0.0) }
+        out.tangents.append_move(read_floats(src, as_count(a, "TANGENT")?, 4, n, "TANGENT")?)
+    } else if out.tangents.len() > 0 { for _ in 0..n * 4 { out.tangents.push(0.0) } }
+    if attributes.get("TEXCOORD_1") is .Some(a) {
+        while out.uv1.len() < first * 2 { out.uv1.push(0.0) }
+        let second = read_floats(src, as_count(a, "TEXCOORD_1")?, 2, n, "TEXCOORD_1")?
+        if laid != (Laid {}) { lay(laid, mut second) }
+        out.uv1.append_move(move second)
+    } else if out.uv1.len() > 0 { for _ in 0..n * 2 { out.uv1.push(0.0) } }
+    if attributes.get("COLOR_0") is .Some(a) {
+        while out.colors.len() < first * 4 { out.colors.push(1.0) }
+        read_colors(src, as_count(a, "COLOR_0")?, n, mut out.colors)?
+    } else if out.colors.len() > 0 { for _ in 0..n * 4 { out.colors.push(1.0) } }
+
+    let had_skin = out.skin.len() > 0
+    match (attributes.get("JOINTS_0"), attributes.get("WEIGHTS_0")) {
+        (.Some(a), .Some(b)) => {
+            if first > 0 && !had_skin { fail unsupported("a mesh that is only partly skinned") }
+            read_skin_weights(src, as_count(a, "JOINTS_0")?, as_count(b, "WEIGHTS_0")?, n, mut out.skin)?
+        },
+        (.None, .None) => { if had_skin { fail unsupported("a mesh that is only partly skinned") } },
+        _ => fail invalid("joints without weights, or weights without joints"),
+    }
+
+    read_targets(src, j, n, mut out.morphs, mut used)?
+
+    let first_index = out.indices.len()
+    let count = if j.get("indices") is .Some(index_accessor) {
+        let ix = accessor(src, as_count(index_accessor, "indices")?)?
+        want(ix, 1, 0, "indices")?
+        if ix.scalar != .U8 && ix.scalar != .U16 && ix.scalar != .U32 { fail invalid("indices that are not whole numbers") }
+        if ix.count % 3 != 0 { fail invalid("${ix.count} indices, which is not whole triangles") }
+        take(mut used.indices, ix.count, MAX_INDICES, "indices")?
+        keep(mut used, ix.count * 4)?
+        for i in 0..ix.count {
+            let v = whole(src.bin, ix, i, 0).to_u64()
+            if v >= n { fail invalid("a triangle uses vertex ${v} of ${n}") }
+            out.indices.push((first + v).to_u32())
+        }
+        ix.count
+    } else {
+        // every three vertices are a triangle
+        if !src.loose { fail unsupported("a mesh without indices") }
+        if n % 3 != 0 { fail invalid("${n} vertices, which is not whole triangles") }
+        take(mut used.indices, n, MAX_INDICES, "indices")?
+        keep(mut used, n * 4)?
+        for v in 0..n { out.indices.push((first + v).to_u32()) }
+        n
+    }
+    if bare { out.work_out_normals(first, n, first_index, count) }
+    out.primitives.push(Primitive {
+        first_index, index_count: count, first_vertex: first, vertex_count: n, material: index_at(j, "material", materials)?, bounds
+    })
+}
+
+/// Smooth normals for a part that has none: every triangle gives its own to its corners, a large one more.
+priv fn Mesh.work_out_normals(mut m: Mesh, first: u64, n: u64, first_index: u64, count: u64) {
+    let sum: Vec<Vec3> = Vec.filled(n, Vec3 {})
+    for t in 0..count / 3 {
+        let c = [m.indices[first_index + t * 3].to_u64(), m.indices[first_index + t * 3 + 1].to_u64(), m.indices[first_index + t * 3 + 2].to_u64()]
+        let a = vec_at(m.verts, c[0] * VERT_FLOATS)
+        let d = vec_at(m.verts, c[1] * VERT_FLOATS).minus(a).cross(vec_at(m.verts, c[2] * VERT_FLOATS).minus(a))
+        for v in c { sum[v - first] = sum[v - first].plus(d) }
+    }
+    for v in 0..n {
+        let l = sum[v].length()
+        let up = if l > 0.0 && l < 1.0e30 { sum[v].over(l) } else { Vec3 { y: 1.0 } }
+        let at = (first + v) * VERT_FLOATS + 3
+        m.verts[at] = up.x
+        m.verts[at + 1] = up.y
+        m.verts[at + 2] = up.z
+    }
+}
+
+priv fn check_attributes(attributes: std.json.DocNode) fails { LoadError } {
+    let known = ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "TEXCOORD_1", "COLOR_0", "JOINTS_0", "WEIGHTS_0"]
+    let it = attributes.fields()
+    while it.next(attributes) is .Some(f) {
+        let ok = false
+        for k in known { if f.key_eq(k) { ok = true } }
+        if !ok { fail unsupported("vertex attribute ${f.key_str()}") }
+    }
+}
+
+/// Three or four numbers a colour; a missing alpha is 1.
+priv fn read_colors(src: Source, index: u64, n: u64, mut out: Vec<f32>) fails { LoadError } {
+    let a = accessor(src, index)?
+    if a.width != 3 && a.width != 4 { fail invalid("COLOR_0 has ${a.width} numbers an item") }
+    let v = read_floats(src, index, a.width, n, "COLOR_0")?
+    for i in 0..n {
+        for k in 0..3u64 { out.push(v[i * a.width + k]) }
+        out.push(if a.width == 4 { v[i * 4 + 3] } else { 1.0 })
+    }
+}
+
+/// Joints as bytes and weights as 16-bit fractions that add up to exactly 65535.
+priv fn read_skin_weights(src: Source, joints: u64, weights: u64, n: u64, mut out: Vec<u8>) fails { LoadError } {
+    let j = accessor(src, joints)?
+    want(j, 4, n, "JOINTS_0")?
+    if j.scalar != .U8 && j.scalar != .U16 { fail invalid("joints that are not u8 or u16") }
+    let w = read_floats(src, weights, 4, n, "WEIGHTS_0")?
+    for v in 0..n {
+        let sum: f32 = 0.0
+        for k in 0..4u64 {
+            if w[v * 4 + k] < 0.0 { if src.loose { w[v * 4 + k] = 0.0 } else { fail invalid("a negative joint weight") } }
+            sum += w[v * 4 + k]
+        }
+        // others leave sums as they come: they are evened out below, and a vertex that nobody holds goes with its first joint
+        if src.loose && !(sum > 0.000001 && sum.is_finite()) { w[v * 4] = 1.0 ; w[v * 4 + 1] = 0.0 ; w[v * 4 + 2] = 0.0 ; w[v * 4 + 3] = 0.0 ; sum = 1.0 }
+        if !src.loose && !(sum > 0.5 && sum < 1.5) { fail invalid("joint weights that do not add up to 1") }
+        let whole16: [u32; 4] = [0, 0, 0, 0]
+        let (total, most) = (0u32, 0u64)
+        for k in 0..4u64 {
+            whole16[k] = (w[v * 4 + k] / sum * 65535.0 + 0.5).to_u32()
+            total += whole16[k]
+            if whole16[k] > whole16[most] { most = k }
+        }
+        // rounding is off by 2 at most, and the largest weight is at least a quarter
+        whole16[most] = whole16[most] + 65535 - total
+        for k in 0..4u64 {
+            let joint = whole(src.bin, j, v, k)
+            if joint > 255 { fail .TooBig { what: "joints in a skin", got: joint.to_u64() + 1, limit: MAX_JOINTS } }
+            out.push(if whole16[k] == 0 { 0 } else { joint.to_u8() })
+        }
+        for k in 0..4u64 {
+            out.push((whole16[k] & 255).to_u8())
+            out.push((whole16[k] >> 8).to_u8())
+        }
+    }
+}
+
+priv fn read_targets(src: Source, j: std.json.DocNode, n: u64, mut morphs: Vec<Morph>, mut used: Used) fails { LoadError } {
+    let .Some(list) = j.get("targets") else {
+        if morphs.len() > 0 { fail invalid("primitives with different morph targets") }
+        return
+    }
+    if !list.is_array() || list.len() != morphs.len() { fail invalid("primitives with different morph targets") }
+    for i in 0..morphs.len() {
+        let t = item(list, i, "morph target")?
+        let it = t.fields()
+        while it.next(t) is .Some(f) {
+            if !f.key_eq("POSITION") && !f.key_eq("NORMAL") && !src.loose { fail unsupported("morph target attribute ${f.key_str()}") }
+        }
+        take(mut used.morph_floats, n * 6, MAX_FLOATS, "numbers in morph targets")?
+        keep(mut used, n * 24)?
+        morphs[i].positions.append_move(read_floats(src, need_count(t, "POSITION")?, 3, n, "a morph target")?)
+        let turned: Vec<f32> = if t.get("NORMAL") is .Some(a) { read_floats(src, as_count(a, "NORMAL")?, 3, n, "a morph target")? } else { Vec.filled(n * 3, 0.0f32) }
+        morphs[i].normals.append_move(move turned)
+    }
+}
+
+// --- materials and images ---
+
+priv fn lay(l: Laid, mut uv: Vec<f32>) {
+    for i in 0..uv.len() / 2 {
+        let (u, v) = (uv[i * 2], uv[i * 2 + 1])
+        uv[i * 2] = l.a * u + l.b * v + l.c
+        uv[i * 2 + 1] = l.d * u + l.e * v + l.f
+    }
+}
+/// How each material's pictures lie. There is one uv for all of them, so they have to lie the same way.
+priv fn read_laid(list: std.json.DocNode) -> Vec<Laid> fails { LoadError } {
+    let nothing = std.json.Doc.parse("{}") catch { _ => fail .BadJson { at: 0 } }
+    let out: Vec<Laid> = []
+    for i in 0..list.len() {
+        let j = item(list, i, "material")?
+        let pbr = j.get("pbrMetallicRoughness") ?? nothing.root()
+        let all: Vec<Laid> = []
+        for t in [pbr.get("baseColorTexture"), pbr.get("metallicRoughnessTexture"), j.get("normalTexture"), j.get("occlusionTexture"), j.get("emissiveTexture")] {
+            if t is .Some(one) { all.push(laid_of(one)?) }
+        }
+        // read_materials takes these only where there are no newer ones; their glossiness picture is left out
+        if j.get("pbrMetallicRoughness").is_none() && j.get("extensions") is .Some(more) { if more.get(OLDER) is .Some(o) { if o.get("diffuseTexture") is .Some(one) { all.push(laid_of(one)?) } } }
+        for l in all { if l != all[0] { fail unsupported("a material whose pictures are moved in different ways") } }
+        out.push(if all.is_empty() { Laid {} } else { all[0] })
+    }
+    out
+}
+priv fn laid_of(t: std.json.DocNode) -> Laid fails { LoadError } {
+    let .Some(all) = t.get("extensions") else { return Laid {} }
+    let .Some(x) = all.get("KHR_texture_transform") else { return Laid {} }
+    read_lay(x)?
+}
+priv fn read_lay(x: std.json.DocNode) -> Laid fails { LoadError } {
+    let (offset, scale): ([f32; 2], [f32; 2]) = ([0.0, 0.0], [1.0, 1.0])
+    floats_into(x, "offset", mut offset)?
+    floats_into(x, "scale", mut scale)?
+    let turn = float_or(x, "rotation", 0.0)?
+    // only for pictures, so a last bit that differs between computers is no matter
+    let (s, c) = if turn == 0.0 { (0.0f32, 1.0f32) } else { (turn.sin(), turn.cos()) }
+    Laid { a: c * scale[0], b: s * scale[1], c: offset[0], d: -(s * scale[0]), e: c * scale[1], f: offset[1] }
+}
+/// Materials as they were before glTF had metal and roughness of its own.
+priv const OLDER: str = "KHR_materials_pbrSpecularGlossiness"
+
+priv fn texture_use(j: std.json.DocNode, key: str, textures: u64, loose: bool) -> Option<TextureUse> fails { LoadError } {
+    let .Some(t) = j.get(key) else { return .None }
+    let uv_set = count_or(t, "texCoord", 0)?
+    if loose { if t.get("extensions") is .Some(all) { if all.get("KHR_texture_transform") is .Some(x) { uv_set = count_or(x, "texCoord", uv_set)? } } }
+    if uv_set > 1 { if loose { return .None } ; fail unsupported("more than two uv sets") }
+    .Some(TextureUse { texture: need_index(t, "index", textures)?, uv_set })
+}
+
+priv fn read_materials(list: std.json.DocNode, textures: u64, loose: bool) -> Vec<Material> fails { LoadError } {
+    let nothing = std.json.Doc.parse("{}") catch { _ => fail .BadJson { at: 0 } }
+    let out: Vec<Material> = []
+    for i in 0..list.len() {
+        let j = item(list, i, "material")?
+        let pbr = j.get("pbrMetallicRoughness") ?? nothing.root()
+        let base: [f32; 4] = [1.0, 1.0, 1.0, 1.0]
+        floats_into(pbr, "baseColorFactor", mut base)?
+        let emissive: [f32; 3] = [0.0, 0.0, 0.0]
+        floats_into(j, "emissiveFactor", mut emissive)?
+        let (metal, rough, picture) = (float_or(pbr, "metallicFactor", 1.0)?, float_or(pbr, "roughnessFactor", 1.0)?, texture_use(pbr, "baseColorTexture", textures, loose)?)
+        if loose && j.get("pbrMetallicRoughness").is_none() {
+            if j.get("extensions") is .Some(all) { if all.get(OLDER) is .Some(o) {
+                floats_into(o, "diffuseFactor", mut base)?
+                metal = 0.0
+                rough = 1.0 - std.f32.clamp(float_or(o, "glossinessFactor", 1.0)?, 0.0, 1.0)
+                picture = texture_use(o, "diffuseTexture", textures, loose)?
+            } }
+        }
+        let mode = text_or_empty(j, "alphaMode")?
+        let alpha: Alpha = if mode == "" || mode == "OPAQUE" { .Opaque }
+            else if mode == "MASK" { .Mask(float_or(j, "alphaCutoff", 0.5)?) }
+            else if mode == "BLEND" { .Blend } else { fail invalid("alpha mode $mode") }
+        let normal = j.get("normalTexture") ?? nothing.root()
+        let occlusion = j.get("occlusionTexture") ?? nothing.root()
+        out.push(Material {
+            name: text_or_empty(j, "name")?, base_color: base, base_texture: picture
+            metallic: metal, roughness: rough
+            metal_rough_texture: texture_use(pbr, "metallicRoughnessTexture", textures, loose)?
+            normal_texture: texture_use(j, "normalTexture", textures, loose)?, normal_scale: float_or(normal, "scale", 1.0)?
+            occlusion_texture: texture_use(j, "occlusionTexture", textures, loose)?, occlusion_strength: float_or(occlusion, "strength", 1.0)?
+            emissive, emissive_texture: texture_use(j, "emissiveTexture", textures, loose)?
+            specular: read_specular(j, loose)?, alpha, double_sided: flag_or(j, "doubleSided", false)?, extras: extras_of(j)
+        })
+    }
+    out
+}
+
+priv fn read_specular(j: std.json.DocNode, loose: bool) -> f32 fails { LoadError } {
+    let .Some(all) = j.get("extensions") else { return 1.0 }
+    let .Some(s) = all.get("KHR_materials_specular") else { return 1.0 }
+    let it = s.fields()
+    while it.next(s) is .Some(f) {
+        if !f.key_eq("specularFactor") && !loose { fail unsupported("KHR_materials_specular.${f.key_str()}") }
+    }
+    float_or(s, "specularFactor", 1.0)?
+}
+
+priv fn read_textures(list: std.json.DocNode, samplers: std.json.DocNode, images: u64) -> Vec<Texture> fails { LoadError } {
+    let out: Vec<Texture> = []
+    for i in 0..list.len() {
+        let j = item(list, i, "texture")?
+        let t = Texture { image: need_index(j, "source", images)?, mag: .Linear, min: .Linear, mip: .Linear, wrap_u: .Repeat, wrap_v: .Repeat }
+        if index_at(j, "sampler", samplers.len())? is .Some(k) {
+            let s = item(samplers, k, "sampler")?
+            t.mag = match count_or(s, "magFilter", 9729)? { 9728 => .Nearest, 9729 => .Linear, v => fail invalid("magFilter ${v}") }
+            let (min, mip): (Filter, Filter) = match count_or(s, "minFilter", 9987)? {
+                9728 | 9984 => (.Nearest, .Nearest), 9729 | 9985 => (.Linear, .Nearest), 9986 => (.Nearest, .Linear), 9987 => (.Linear, .Linear),
+                v => fail invalid("minFilter ${v}"),
+            }
+            t.min = min
+            t.mip = mip
+            t.wrap_u = read_wrap(s, "wrapS")?
+            t.wrap_v = read_wrap(s, "wrapT")?
+        }
+        out.push(t)
+    }
+    out
+}
+
+priv fn read_wrap(s: std.json.DocNode, key: str) -> Wrap fails { LoadError } {
+    match count_or(s, key, 10497)? { 10497 => .Repeat, 33071 => .Clamp, 33648 => .Mirror, v => fail invalid("$key ${v}") }
+}
+
+priv fn read_images(src: Source, list: std.json.DocNode, mut used: Used) -> Vec<Image> fails { LoadError } {
+    let out: Vec<Image> = []
+    for i in 0..list.len() {
+        let j = item(list, i, "image")?
+        if j.get("uri").is_some() { fail unsupported("images outside the file") }
+        let (at, end, _stride) = view_span(src, need_count(j, "bufferView")?)?
+        if end - at < 32 { fail invalid("an image of ${end - at} bytes") }
+        // each image has its own bytes, so together they fit in the file
+        take(mut used.image_bytes, end - at, src.bin.len(), "bytes of images")?
+        let b = src.bin[at..end]
+        let kind: ImageKind = if le32(b, 0) == 0x474e5089 { .Png } else if le16(b, 0) == 0xd8ff { .Jpeg } else { fail unsupported("images other than PNG and JPEG") }
+        let (width, height) = match kind { .Png => (be32(b, 16), be32(b, 20)), .Jpeg => jpeg_size(b)? }
+        if width == 0 || height == 0 { fail invalid("an empty image") }
+        if width > MAX_IMAGE_SIDE || height > MAX_IMAGE_SIDE { fail .TooBig { what: "pixels along an image", got: std.num.max(width, height), limit: MAX_IMAGE_SIDE } }
+        out.push(Image { name: text_or_empty(j, "name")?, kind, width, height, srgb: false, bytes: b.to_vec() })
+    }
+    out
+}
+
+priv fn be16(b: [u8], at: u64) -> u64 { (b[at].to_u64() << 8) | b[at + 1].to_u64() }
+priv fn be32(b: [u8], at: u64) -> u64 { (be16(b, at) << 16) | be16(b, at + 2) }
+
+/// Width and height from the first start-of-frame marker.
+priv fn jpeg_size(b: [u8]) -> (u64, u64) fails { LoadError } {
+    let at = 2u64
+    while at + 9 <= b.len() {
+        if b[at] != 0xff { break }
+        let kind = b[at + 1]
+        if kind == 0xff { at += 1; continue }
+        if kind == 0x01 || kind >= 0xd0 && kind <= 0xd7 { at += 2; continue }   // these stand alone
+        if kind >= 0xc0 && kind <= 0xcf && kind != 0xc4 && kind != 0xc8 && kind != 0xcc { return (be16(b, at + 7), be16(b, at + 5)) }
+        let size = be16(b, at + 2)
+        if size < 2 { break }
+        at += 2 + size
+    }
+    fail invalid("a JPEG without a size")
+}
+
+/// Marks the images that hold colours. One image can't be both a colour and a data map.
+priv fn label_images(materials: Vec<Material>, textures: Vec<Texture>, mut images: Vec<Image>, loose: bool) fails { LoadError } {
+    let data: Vec<bool> = Vec.filled(images.len(), false)
+    for m in materials {
+        for u in [m.base_texture, m.emissive_texture] { if u is .Some(t) { images[textures[t.texture].image].srgb = true } }
+        for u in [m.metal_rough_texture, m.normal_texture, m.occlusion_texture] { if u is .Some(t) { data[textures[t.texture].image] = true } }
+    }
+    for i in 0..images.len() { if data[i] && images[i].srgb && !loose { fail unsupported("one image used both as a colour and as data") } }
+}

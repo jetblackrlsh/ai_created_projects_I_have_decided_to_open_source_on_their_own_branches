@@ -1,0 +1,7 @@
+/// Figures with a skeleton out of any .glb: clips by name that fade into each other, a second clip on part of the body, joints that
+/// look at something or point at it, and the place of a hand to hold a thing in. See README.md.
+Package {
+    name: "figure"
+    caps: []
+    deps: [Dep { name: "model" }, Dep { name: "render" }]
+}

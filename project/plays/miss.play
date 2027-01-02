@@ -1,0 +1,56 @@
+# Written by orc play --auto
+seed 1
+level medium
+hold begin 1
+wait 48
+hold begin 1
+hold left 119
+hold right 119
+hold left 119
+hold right 119
+hold left 119
+wait 120
+hold begin 1
+wait 15
+hold left 1
+wait 29
+hold right 1
+wait 29
+hold left 1
+wait 29
+hold right 1
+wait 127
+hold begin 1
+hold left+power 85
+hold right+power 85
+hold left+power 85
+hold right+power 85
+wait 120
+hold begin 1
+hold power 65
+wait 84
+hold left 1
+wait 32
+hold right 1
+wait 32
+hold left 1
+wait 32
+hold right 1
+wait 32
+hold left 1
+wait 32
+hold right 1
+wait 32
+hold left 1
+wait 32
+hold right 1
+wait 130
+hold begin 1
+hold power 90
+wait 212
+expect state = lost
+hold retry 1
+expect level = 5
+hold power 150
+wait 73
+expect state = won

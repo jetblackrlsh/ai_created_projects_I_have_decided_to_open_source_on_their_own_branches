@@ -1,0 +1,211 @@
+/// A sequence of timed marks counted in integer steps (never a clock). See `ease.blood` for easing curves.
+///
+///     let seq = kit.cues(120, [
+///         kit.Mark { name: "pan", at: 0, long: 90, ease: .Smooth },
+///         kit.Mark { name: "line1", at: 30, long: 60 },
+///         kit.Mark { name: "open", at: 90 },
+///     ])
+///     // every step: a mark at step `k` fires during step `k -> k + 1` (so `at: 0` fires on the first step,
+///     // `at: 1` on the second, and `at: long` on the final step)
+///     for fired in seq.step() { if fired.name == "open" { g.gate_open = true } }
+///     // in `draw`: `progress` is `.None` both before `at` and after `at + long`
+///     if seq.progress("pan", p.between) is .Some(t) { p.camera = from.mix(to, t) }
+namespace kit
+
+/// Converts seconds to whole steps at 60 steps a second (0 for negative or non-finite values).
+pub fn steps_of(seconds: f32) -> u32 {
+    if !seconds.is_finite() || seconds <= 0.0 { return 0 }
+    // more than two years is for ever
+    (seconds.min(6.0e7) * 60.0 + 0.5).to_u32()
+}
+
+/// One timed event or span in a sequence, measured in integer steps.
+@derive(Eq, Show)
+pub struct Mark {
+    pub name: str
+    /// Step at which it fires (60 steps are one second). `at: 0` fires on step 1 (`0 -> 1`), `at: 1` on step 2 (`1 -> 2`),
+    /// and `at: long` on the final step.
+    pub at: u32 = 0
+    /// How many steps it stays active. 0 for a single-step event (returned by `step`/`advance` only, never `active`/`progress`).
+    pub long: u32 = 0
+    /// Curve applied to `ActiveMark.eased` and `Cues.progress`.
+    pub ease: Ease = Ease.Linear
+}
+
+/// A mark that is active at the current step, with its raw and eased progress (0..1).
+@derive(Eq, Show)
+pub struct ActiveMark {
+    pub mark: Mark
+    pub raw: f32
+    pub eased: f32
+}
+
+/// Saved playback position of a `Cues` sequence, for checkpointing or rewind.
+@derive(Eq, Show)
+pub struct CuesState {
+    pub at: u32
+    pub emitted: Vec<u32>
+    pub finished: bool
+}
+
+/// A deterministic sequence of timed marks counted in integer steps.
+pub struct Cues {
+    /// Total length in steps.
+    pub long: u32
+    /// Whether playback wraps back to step 0 when it reaches `long`.
+    pub loops: bool = false
+    priv items: Vec<Mark>
+    priv emitted: Vec<bool>
+    priv at: u32 = 0
+    priv before: u32 = 0
+    priv finished: bool = false
+}
+
+/// Builds a one-shot sequence of marks, sorted deterministically by `(at, name, original order)`.
+pub fn cues(long: u32, items: [Mark]) -> Cues { cue_build(long, false, items) }
+
+/// Builds a looping sequence of marks, sorted deterministically by `(at, name, original order)`.
+pub fn cues_loop(long: u32, items: [Mark]) -> Cues { cue_build(long, true, items) }
+
+priv fn cue_build(long: u32, loops: bool, items: [Mark]) -> Cues {
+    let sorted: Vec<Mark> = [m.clone() for m in items]
+    sorted.sort_by { (a: Mark, b: Mark) -> std.Ordering => if a.at != b.at { a.at.cmp(b.at) } else { a.name.cmp(b.name) } }
+    let emitted = Vec.filled(sorted.len(), false)
+    Cues { long, loops, items: sorted, emitted }
+}
+
+pub fn Cues.items(s: Cues) -> Vec<Mark> { s.items.clone() }
+pub fn Cues.now(s: Cues) -> u32 { s.at }
+/// True once a one-shot sequence has reached `long`. Once done, `active_at` and `progress` settle at `now()` for every
+/// `between`, so a game can stop calling `step()` with `if !seq.is_done() { .. }` without jitter.
+pub fn Cues.is_done(s: Cues) -> bool { s.finished }
+
+/// Rewinds to step 0 so every mark fires again (identical to `seek(0)` whenever `long > 0` or `loops`).
+pub fn Cues.reset(mut s: Cues) {
+    s.at = 0
+    s.before = 0
+    s.finished = false
+    for i in 0..s.emitted.len() { s.emitted[i] = false }
+}
+
+/// Jumps directly to `step` (clamped to `0..=long`). Marks strictly before `step` (`at < step`) count as already fired,
+/// while marks at `step` fire on the next `step()` (so `seek(0)` matches `reset()`). Seeking to `long` on a one-shot
+/// sequence marks it finished.
+pub fn Cues.seek(mut s: Cues, step: u32) {
+    let clamped = std.num.min(step, s.long)
+    s.at = clamped
+    s.before = clamped
+    let done = !s.loops && clamped >= s.long
+    for i in 0..s.items.len() {
+        s.emitted[i] = if done { s.items[i].at <= clamped } else { s.items[i].at < clamped }
+    }
+    s.finished = done
+}
+
+priv fn Cues.collect_up_to(mut s: Cues, target: u32, inclusive: bool, mut out: Vec<Mark>) {
+    for i in 0..s.items.len() {
+        if s.emitted[i] { continue }
+        let hit = if inclusive { s.items[i].at <= target } else { s.items[i].at < target }
+        if hit {
+            s.emitted[i] = true
+            out.push(s.items[i].clone())
+        }
+    }
+}
+
+/// Advances by one step (`at -> at + 1`) and returns every mark that fires.
+pub fn Cues.step(mut s: Cues) -> Vec<Mark> { s.advance(1) }
+
+/// Advances by `steps` steps and returns every mark fired in order.
+/// A mark with `at == k` fires when stepping across `[k, k + 1)`; marks with `at == long` fire when reaching `long`.
+/// Advancing one step at a time or in larger chunks emits the exact same marks.
+pub fn Cues.advance(mut s: Cues, steps: u32) -> Vec<Mark> {
+    if s.finished { return [] }
+    let out: Vec<Mark> = []
+    let prev = s.at
+    let wrapped = false
+    let remaining: u64 = steps.to_u64()
+    let dur: u64 = s.long.to_u64()
+    if remaining == 0 {
+        if !s.loops && dur == 0 {
+            s.collect_up_to(0, true, mut out)
+            s.finished = true
+        }
+        s.before = s.at
+        return out
+    }
+    loop {
+        let next = s.at.to_u64() + remaining
+        if s.loops && dur > 0 && next >= dur {
+            s.collect_up_to(s.long, true, mut out)
+            remaining = next - dur
+            s.at = 0
+            wrapped = true
+            for i in 0..s.emitted.len() { s.emitted[i] = false }
+            if remaining == 0 { break }
+            continue
+        }
+        let clamped = std.num.min(dur, next).to_u32()
+        let at_end = clamped >= s.long
+        s.collect_up_to(clamped, at_end, mut out)
+        s.at = clamped
+        if !s.loops && at_end { s.finished = true }
+        break
+    }
+    s.before = if wrapped { s.at } else { prev }
+    out
+}
+
+priv fn Cues.interp_step(s: Cues, between: f32) -> f32 {
+    if s.finished { return s.at.to_f32() }
+    let k = if between.is_finite() { between.clamp(0.0, 1.0) } else { 1.0 }
+    if s.at >= s.before { s.before.to_f32() + (s.at - s.before).to_f32() * k } else { s.at.to_f32() }
+}
+
+/// All spans (`long > 0`) active at the current integer step. Single-step events (`long == 0`) come from `step`/`advance`.
+pub fn Cues.active(s: Cues) -> Vec<ActiveMark> { s.active_at(1.0) }
+
+/// All spans (`long > 0`) active at the interpolated sub-step `between` (0..1), for smooth rendering in `draw`.
+/// Single-step events (`long == 0`) are returned by `step`/`advance` only.
+pub fn Cues.active_at(s: Cues, between: f32) -> Vec<ActiveMark> {
+    let t = s.interp_step(between)
+    let out: Vec<ActiveMark> = []
+    for item in s.items {
+        if item.long == 0 { continue }
+        let start = item.at.to_f32()
+        let end = (item.at.to_u64() + item.long.to_u64()).to_f32()
+        if t >= start && t <= end {
+            let raw = ((t - start) / item.long.to_f32()).clamp(0.0, 1.0)
+            out.push(ActiveMark { mark: item.clone(), raw, eased: item.ease.at(raw) })
+        }
+    }
+    out
+}
+
+/// Eased progress (0..1) of the first active span (`long > 0`) called `name`.
+/// Single-step events (`long == 0`) come from `step`/`advance` only and always return `.None` here.
+/// Returns `.None` BOTH before `at` and after `at + long`, so for a mark with `at > 0` check `seq.now() < at` before
+/// defaulting `.None` to `1.0`.
+pub fn Cues.progress(s: Cues, name: str, between: f32) -> Option<f32> {
+    for a in s.active_at(between) { if a.mark.name == name { return .Some(a.eased) } }
+    .None
+}
+
+/// Captures current playback state so it can be restored later.
+pub fn Cues.snapshot(s: Cues) -> CuesState {
+    let emitted: Vec<u32> = []
+    for i in 0..s.emitted.len() { if s.emitted[i] { emitted.push(i.to_u32()) } }
+    CuesState { at: s.at, emitted, finished: s.finished }
+}
+
+/// Restores playback state from a snapshot of the same sequence.
+pub fn Cues.restore(mut s: Cues, snap: CuesState) {
+    let clamped = std.num.min(snap.at, s.long)
+    s.at = clamped
+    s.before = clamped
+    for i in 0..s.emitted.len() { s.emitted[i] = false }
+    for idx in snap.emitted {
+        if idx.to_u64() < s.emitted.len() { s.emitted[idx.to_u64()] = true }
+    }
+    s.finished = !s.loops && snap.finished
+}

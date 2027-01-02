@@ -1,0 +1,91 @@
+/// What all figures of one kind share: the model with its skeleton and its clips. Load it once.
+///
+///     let fox = figure.load(bytes) catch { t => { /* t.what, t.fix */ return } }
+///     let _ = fox.once(["jump", "wave"])  // these play one time and hold their end; all others repeat
+///     let neck = fox.joint("neck")        // one that isn't there does nothing, wherever it is used
+namespace figure
+
+pub struct Body {
+    pub model: model.Model
+    /// What brings a direction in the resting model back into a joint's own axes; none where the rest is squeezed flat.
+    priv back: Vec<Option<model.Affine>>
+    /// Tells this body from any other, so that a figure never takes another one's.
+    priv mark: u64
+}
+
+/// A joint, or any other node of the file, found by its name once and used from then on. One that isn't there is no trouble: what is asked of it
+/// doesn't happen.
+@derive(Copy, Eq, Show)
+pub struct Joint { priv node: u64 }
+pub fn Joint.is_there(j: Joint) -> bool { j.node != NOWHERE }
+priv const NOWHERE: u64 = std.u64.MAX
+
+/// Why a file can't be a figure, and what to do about it. Both are whole sentences for a person.
+pub struct Trouble { pub what: str, pub fix: str }
+
+/// Reads a .glb file.
+pub fn load(bytes: [u8]) -> Body fails { Trouble } {
+    match try model.load(bytes, model.LoadOptions { from_anywhere: true }) {
+        .Ok(m) => of(move m)?
+        .Err(e) => { fail Trouble { what: "The file can't be used: ${e.message()}.", fix: fix_of(e) } }
+    }
+}
+
+/// The same for a model that is loaded already, by a job for example.
+pub fn of(move m: model.Model) -> Body fails { Trouble } {
+    if !m.is_whole() { fail Trouble { what: "The model doesn't hold together: a number in it points at nothing.", fix: "Load it anew from its file." } }
+    if m.skins.is_empty() { fail Trouble { what: "The model has no skeleton.", fix: "Export it with its armature and with skinning switched on. A model that is meant to be stiff needs no figure: draw it as it is." } }
+    let worn = false
+    for n in m.nodes { if n.skin.is_some() { worn = true } }
+    if !worn { fail Trouble { what: "There is a skeleton, but no mesh is bound to it.", fix: "Bind the mesh to the armature, with weights, and export both together." } }
+    // A .glb doesn't say which clips repeat.
+    for i in 0..m.clips.len() { m.clips[i].loops = true }
+    let (places, back): (Vec<model.Affine>, Vec<Option<model.Affine>>) = ([], [])
+    let mark = add(m.nodes.len() * 65536 + m.clips.len(), m.morph_count)
+    for n in m.nodes {
+        let own = n.rest.to_affine()
+        let place = if n.parent is .Some(p) { places[p].times(own) } else { own }
+        back.push(turned_back(place))
+        places.push(place)
+        mark = add(add_text(mark, n.name), n.parent ?? NOWHERE)
+    }
+    for c in m.clips { mark = add(add_text(mark, c.name), c.length.to_bits()) }
+    Body { model: move m, back, mark }
+}
+priv fn add(sum: u64, x: u64) -> u64 { ((sum ^ (x & 4294967295)) * 16777619 % 4294967296 ^ (x >> 32)) * 16777619 % 4294967296 }
+priv fn add_text(sum: u64, s: str) -> u64 { let out = add(sum, s.len()) ; for b in std.bytes.of_str(s) { out = add(out, b.to_u64()) } ; out }
+
+priv fn fix_of(e: model.LoadError) -> str {
+    match e {
+        .NotGlb(_) => "Export it as glTF Binary, one file that ends in .glb.",
+        .CutOff { need: _, have: _ } => "The file is not whole. Copy or fetch it again.",
+        .BadJson(_) => "The file is damaged. Export it again.",
+        .Invalid(_) => "The file breaks the rules of glTF. Export it again, with another version of the program if it stays like this.",
+        .Unsupported(_) => "Leave that out when you export, or change it in the program that made the model.",
+        .TooBig { what: _, got: _, limit: _ } => "Make the model smaller: fewer joints, vertices or keys, or split it into two files.",
+    }
+}
+
+/// A joint by its name in the file.
+pub fn Body.joint(b: Body, name: str) -> Joint { Joint { node: b.model.find_node(name) ?? NOWHERE } }
+/// Which of these joints aren't there: for one clear message at the start.
+pub fn Body.missing(b: Body, names: [str]) -> Vec<str> { [n.clone() for n in names if b.model.find_node(n).is_none()] }
+/// The names of all nodes, parents before their children: for a message when a name isn't there.
+pub fn Body.joints(b: Body) -> Vec<str> { [n.name.clone() for n in b.model.nodes] }
+pub fn Body.clips(b: Body) -> Vec<str> { [c.name.clone() for c in b.model.clips] }
+/// The names of its morph targets, each once, for `Figure.shape`.
+pub fn Body.shapes(b: Body) -> Vec<str> {
+    let out: Vec<str> = []
+    for m in b.model.meshes { for t in m.morphs { if !out.contains(t.name) { out.push(t.name.clone()) } } }
+    out
+}
+pub fn Body.has_clip(b: Body, name: str) -> bool { b.model.find_clip(name).is_some() }
+/// How long a clip is, seconds; 0 for one that isn't there.
+pub fn Body.length(b: Body, clip: str) -> f64 { if b.model.find_clip(clip) is .Some(i) { b.model.clips[i].length } else { 0.0 } }
+
+/// These clips play one time and hold their end, as a jump does. Gives the names that aren't there.
+pub fn Body.once(mut b: Body, names: [str]) -> Vec<str> {
+    let missing: Vec<str> = []
+    for n in names { if b.model.find_clip(n) is .Some(i) { b.model.clips[i].loops = false } else { missing.push(n.clone()) } }
+    missing
+}

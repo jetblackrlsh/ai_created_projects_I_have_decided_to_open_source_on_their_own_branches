@@ -1,0 +1,159 @@
+/// Where the picture is seen from, and a camera that follows somebody.
+///
+///     let eye = kit.follow(hero.at, level)                       // `level`: a Vec<kit.Solid>
+///     // every step, after the hero:
+///     eye.step(hero.at, i.now.look_x, i.now.look_y, level)
+///     // in `draw`:
+///     p.camera = eye.seen(p.between)
+///
+/// One that stands still: `p.camera = kit.camera(from, to, 50.0)`. With words on the left half, for a title or an end:
+/// `p.camera = kit.camera_beside(from, to, 50.0, 0.5)`.
+namespace kit
+
+@derive(Copy, Eq, Show)
+pub struct Camera {
+    pub at: Vec3
+    /// Both one metre long, and square to each other.
+    pub ahead: Vec3 = AHEAD
+    pub up: Vec3 = UP
+    /// The angle from the picture's bottom to its top, in radians: `kit.degrees(50.0)`. Only `kit.camera`, `Follow`,
+    /// `FirstPerson` and `ShotKey` take degrees.
+    pub lens: f32 = 0.87266463
+    /// Nothing nearer than this is drawn, metres.
+    pub near: f32 = 0.1
+    /// Where in the picture that stands which it looks at: 0 in the middle, 0.5 halfway to the right edge, -0.5 to the left.
+    pub aside: f32 = 0.0
+}
+
+/// Looks from one point to another. `lens` in degrees: 50 is usual, 25 a telescope, 80 very wide.
+pub fn camera(from: Vec3, to: Vec3, lens: f32) -> Camera { looking(from, to.minus(from), degrees(lens)) }
+
+/// The same, with what it looks at beside the middle, so that a panel doesn't hide it: at 0.5 it stands in the middle of the
+/// right half, at -0.5 in that of the left, however wide the picture is. `mix` glides there from another camera.
+pub fn camera_beside(from: Vec3, to: Vec3, lens: f32, aside: f32) -> Camera { Camera { aside, ..camera(from, to, lens) } }
+/// The camera as it has to be turned for a picture of this shape, so that `aside` comes true. The stage does it.
+pub fn Camera.placed(c: Camera, aspect: f32) -> Camera {
+    if c.aside == 0.0 || !c.aside.is_finite() { return c }
+    let across = c.aside.clamp(-0.95, 0.95) * (c.lens * 0.5).tan() * aspect
+    // what stands beside the middle is further along than the middle, so its height over the horizon counts for less
+    let up = (c.ahead.y * (1.0 + across * across).sqrt()).clamp(-0.999, 0.999)
+    let level = (1.0 - up * up).sqrt()
+    let turned = looking(c.at, way_of(yaw_of(c.ahead) + std.f32.atan2(across, level), std.f32.atan2(up, level)), c.lens)
+    Camera { near: c.near, ..turned }
+}
+
+priv fn looking(at: Vec3, way: Vec3, lens: f32) -> Camera {
+    // a way that is none stays none, so that the picture can tell of it
+    let ahead = if way.is_finite() { way.unit_or(AHEAD) } else { way }
+    // straight up or down there is no right: take the world's
+    let right = ahead.cross(UP).unit_or(RIGHT)
+    Camera { at, ahead, up: right.cross(ahead), lens: lens.clamp(0.02, 3.0) }
+}
+pub fn Camera.right(c: Camera) -> Vec3 { c.ahead.cross(c.up) }
+
+/// From places relative to the camera to the card's clip space, column by column. Depth is reversed: 1 at `near`,
+/// 0 infinitely far away. `aspect` is width / height.
+pub fn Camera.matrix(c: Camera, aspect: f32) -> [f32; 16] {
+    let (r, u, f) = (c.right(), c.up, c.ahead)
+    let sy: f32 = 1.0 / (c.lens * 0.5).tan()
+    let sx: f32 = sy / aspect
+    [
+        r.x * sx, u.x * sy, 0.0, f.x,
+        r.y * sx, u.y * sy, 0.0, f.y,
+        r.z * sx, u.z * sy, 0.0, f.z,
+        0.0, 0.0, c.near, 0.0,
+    ]
+}
+
+/// Where a point is in the picture: right and up, -1 to 1 at the edges. None when it is behind the camera.
+pub fn Camera.shows(c: Camera, point: Vec3, aspect: f32) -> Option<(f32, f32)> {
+    let c = c.placed(aspect)
+    let p = point.minus(c.at)
+    let far = p.dot(c.ahead)
+    if far < c.near { return .None }
+    let high = far * (c.lens * 0.5).tan()
+    .Some((p.dot(c.right()) / (high * aspect), p.dot(c.up) / high))
+}
+/// The ray through a spot of the picture, as `shows` counts it: what does the mouse point at?
+pub fn Camera.ray_through(c: Camera, x: f32, y: f32, aspect: f32) -> Ray {
+    let c = c.placed(aspect)
+    let high = (c.lens * 0.5).tan()
+    ray(c.at, c.ahead.plus(c.right().times(x * high * aspect)).plus(c.up.times(y * high)))
+}
+/// Between two cameras, for pictures between two steps.
+pub fn Camera.mix(a: Camera, b: Camera, k: f32) -> Camera {
+    let ahead = a.ahead.mix(b.ahead, k).unit_or(b.ahead)
+    let right = ahead.cross(a.up.mix(b.up, k)).unit_or(b.right())
+    Camera { at: a.at.mix(b.at, k), ahead, up: right.cross(ahead), lens: a.lens + (b.lens - a.lens) * k, near: b.near, aside: a.aside + (b.aside - a.aside) * k }
+}
+
+/// A camera behind somebody's back. It comes closer instead of going through walls, stays below ceilings, and keeps so
+/// far from both that it doesn't cut into them.
+@derive(Copy, Eq, Show)
+pub struct Follow {
+    /// Radians. The mouse changes both; set them to turn the camera yourself.
+    pub yaw: f32 = 0.0
+    /// Below 0 it looks down.
+    pub tilt: f32 = -0.35
+    pub lowest: f32 = -1.3
+    pub highest: f32 = 0.5
+    /// How far behind, and how far above the feet it aims, metres.
+    pub away: f32 = 5.5
+    pub above: f32 = 1.2
+    /// Degrees.
+    pub lens: f32 = 50.0
+    /// How slowly it comes after, in steps. 1 is stiff.
+    pub soft: f32 = 6.0
+    priv aim: Vec3 = Vec3 {}
+    priv out: f32 = 0.0
+    priv before: Camera = Camera { at: Vec3 {} }
+    priv now: Camera = Camera { at: Vec3 {} }
+}
+
+/// Behind somebody whose feet are at `target`, looking ahead (-z). For other values set them (`f.away = 8.0`), then
+/// `jump_to`. Where there is nothing in the way, `solids` is `[]`.
+pub fn follow(target: Vec3, solids: [Solid]) -> Follow {
+    let f = Follow {}
+    f.jump_to(target, solids)
+    f
+}
+/// There at once, without a flight: at the start, or after somebody was put elsewhere.
+pub fn Follow.jump_to(mut f: Follow, target: Vec3, solids: [Solid]) {
+    f.aim = f.over(target, solids)
+    f.out = f.room(solids)
+    f.now = f.place()
+    f.before = f.now
+}
+/// The camera is a ball of this radius, so that not even the corners of a wide picture reach into a wall.
+priv const EYE: f32 = 0.25
+/// From one place towards another, as far as the camera has room.
+priv fn moved(from: Vec3, to: Vec3, solids: [Solid]) -> Vec3 {
+    let r = ray_to(from, to)
+    if r.first_ball(EYE, solids, from.far_from(to)) is .Some(h) { r.point(h.far) } else { to }
+}
+/// What it aims at, straight above the feet. Somebody stands there, so the way up begins at a place with room.
+priv fn Follow.over(f: Follow, target: Vec3, solids: [Solid]) -> Vec3 {
+    moved(target.plus(UP.times(f.above.min(0.4))), target.plus(UP.times(f.above)), solids)
+}
+/// How far back there is room.
+priv fn Follow.room(f: Follow, solids: [Solid]) -> f32 {
+    if ray(f.aim, way_of(f.yaw, f.tilt).times(-1.0)).first_ball(EYE, solids, f.away) is .Some(h) { h.far } else { f.away }
+}
+priv fn Follow.place(f: Follow) -> Camera {
+    let way = way_of(f.yaw, f.tilt)
+    looking(f.aim.minus(way.times(f.out)), way, degrees(f.lens))
+}
+/// One step. `look_x`, `look_y`: radians the mouse turned in it, right and up.
+pub fn Follow.step(mut f: Follow, target: Vec3, look_x: f32, look_y: f32, solids: [Solid]) {
+    f.yaw = turn_between(0.0, f.yaw - look_x)
+    f.tilt = (f.tilt + look_y).clamp(f.lowest, f.highest)
+    // it comes after softly, but always from where there is a free way to whom it follows
+    let over = f.over(target, solids)
+    f.aim = moved(over, f.aim.mix(over, 1.0 / (if f.soft < 1.0 { 1.0 } else { f.soft })), solids)
+    let room = f.room(solids)
+    // in at once, out again softly
+    f.out = if room < f.out { room } else { f.out + (room - f.out) * 0.1 }
+    f.before = f.now
+    f.now = f.place()
+}
+pub fn Follow.seen(f: Follow, between: f32) -> Camera { f.before.mix(f.now, between.clamp(0.0, 1.0)) }

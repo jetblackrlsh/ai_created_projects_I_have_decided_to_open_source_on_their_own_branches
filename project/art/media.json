@@ -1,0 +1,38 @@
+[
+  {
+    "src": "../../../../outputs/Another-World-Freefall-Cut-v2.mp4",
+    "out": "chapter0.mp4",
+    "start": 0,
+    "end": 378
+  },
+  {
+    "src": "../../../../outputs/Another-World-Freefall-Cut-v2.mp4",
+    "out": "chapter1.mp4",
+    "start": 378,
+    "end": 825
+  },
+  {
+    "src": "../../../../outputs/Another-World-Freefall-Cut-v2.mp4",
+    "out": "chapter2.mp4",
+    "start": 825,
+    "end": 2232
+  },
+  {
+    "src": "../../../../outputs/Another-World-Freefall-Cut-v2.mp4",
+    "out": "chapter3.mp4",
+    "start": 2232,
+    "end": 3072
+  },
+  {
+    "src": "../../../../outputs/Another-World-Freefall-Cut-v2.mp4",
+    "out": "chapter4.mp4",
+    "start": 3072,
+    "end": 3696
+  },
+  {
+    "src": "../../../../outputs/Another-World-Freefall-Cut-v2.mp4",
+    "out": "chapter5.mp4",
+    "start": 3696,
+    "end": 5280
+  }
+]

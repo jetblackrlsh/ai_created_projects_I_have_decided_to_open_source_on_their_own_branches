@@ -1,0 +1,8 @@
+/// The small picture: a sun, a sky and what stands under them, worked out in light and brought to the screen with glow and
+/// smooth edges. It writes a kit.Picture as the command stream that the page plays. It stands in until the engine's own
+/// scene is there; games never call it.
+Package {
+    name: "plain"
+    caps: []
+    deps: [Dep { name: "kit" }, Dep { name: "render" }, Dep { name: "model" }, Dep { name: "texture" }, Dep { name: "sun" }, Dep { name: "lens" }, Dep { name: "figure" }]
+}

@@ -1,0 +1,483 @@
+/// A figure in the game: a person, a fox. It is told in every step what it does, and keeps that as plain numbers. The file with the skeleton only the
+/// picture knows, so a game goes the same way with it, without it, and before it is there.
+///
+///     fox: kit.actor("fox.glb", 0.7, place)            // in `start`: 0.7 m tall, its feet at `place`
+///
+///     g.fox.play(if g.fast { "Run" } else { "Walk" })  // in every `step`: the same clip goes on, another fades in
+///     g.fox.look("neck", g.ball)                       // until `look_away("neck")`
+///     g.fox.step(g.place, g.way)                       // last
+///
+///     p.actor(g.fox)                                   // in `draw`
+namespace kit
+
+/// A round of steps. `land` is the second at which the same foot comes down in every clip.
+@derive(Copy)
+priv struct Stride { speed: f64, long: f64, land: f64 }
+/// A clip and its seconds, its share now and in the step before. `still`: it stands at this second, or halfway between it and `other`. `count`: at which
+/// step of the game's own act it is, `rate` how fast that goes, and `due` the second at which it has to be.
+priv struct Voice { clip: str, once: bool, stride: Option<Stride> = .None, count: Option<u32> = .None, rate: f64 = 1.0, due: f64 = 0.0, still: Option<f64>, other: Option<f64>, at: f64, was_at: f64, share: f32, was_share: f32 }
+/// What was asked for since the last step. The last word counts, so a game may say "Walk" first and then "Jump" after all.
+priv struct Wish { clip: str, once: bool, stride: Option<Stride> = .None, count: Option<u32> = .None, rate: f64 = 1.0, still: Option<f64> = .None, other: Option<f64> = .None, anew: bool }
+/// Clips that fade into each other. `paused`: nothing was asked for before the last step.
+priv struct Voices { all: Vec<Voice> = [], wish: Option<Wish> = .None, paused: bool = true }
+priv struct Limb { joint: str, voices: Voices, shows: f32 = 1.0, was_shows: f32 = 1.0, goes: bool = false }
+/// Where a joint looks, seen from the actor's eyes: round, up, and how far.
+priv struct Glance { joint: str, tip: Option<str> = .None, yaw: f32, tilt: f32, far: f32, was: Vec3, now: Vec3, to: Vec3, much: f32 = 0.0, was_much: f32 = 0.0, goes: bool = false }
+/// A morph target weight: interpolated between steps once set; fresh weights start at full weight immediately.
+priv struct Morph { name: str, was: f32, now: f32, to: f32, fresh: bool = true }
+
+pub struct Actor {
+    /// So long a clip takes to fade into the next, seconds.
+    pub fade: f32 = 0.2
+    /// How fast the clips of `play` and `act` go, for feet that keep up with the ground: `speed / (goes * tall)`, where
+    /// `goes` is what `orc model` tells of the clip: how many heights a second its feet go.
+    pub pace: f32 = 1.0
+    /// Radians a second at most when it turns round. 0: at once.
+    pub nimble: f32 = 12.0
+    /// Its front in the file, where that isn't glTF's own, +z. `orc model` says where the feet point.
+    pub front: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 1.0 }
+    /// A tint, as for a model.
+    pub color: Color = Color { r: 255, g: 255, b: 255 }
+    pub glow: f32 = 0.0
+    pub casts: bool = true
+    /// Whether what glows on it lights what is near it. false: it still glows, and takes none of the picture's lamps.
+    pub lights: bool = true
+    priv file: str
+    priv tall: f32
+    priv at: Vec3
+    priv was_at: Vec3
+    priv yaw: f32 = 0.0
+    priv was_yaw: f32 = 0.0
+    /// It was put here, and hasn't turned to its way yet.
+    priv fresh: bool = true
+    priv print: Option<Print> = .None
+    priv last_print: Option<Print> = .None
+    priv landed: f32 = 0.0
+    priv body: Voices = Voices {}
+    /// Every clip and every joint it was ever asked for. The file isn't known here, so whoever paints says which of them it doesn't have, even if the step
+    /// in which one was asked for was never drawn.
+    priv clips: Vec<str> = []
+    priv joints: Vec<str> = []
+    priv shapes: Vec<str> = []
+    priv limbs: Vec<Limb> = []
+    priv looks: Vec<Glance> = []
+    priv grips: Vec<Grip> = []
+    priv floors: Vec<Solid> = []
+    priv slopes: Vec<Slope> = []
+    priv bad_ground: bool = false
+    priv morphs: Vec<Morph> = []
+    priv too_many_morphs: bool = false
+}
+
+/// `file`: one of those in the game's `figures`. `tall`: metres from its feet to its top at rest, whatever the file's units are; 0 leaves it as large, and
+/// its origin where, the file has it. `place`: where its feet are.
+pub fn actor(file: str, tall: f32, place: Vec3) -> Actor { Actor { file: file.clone(), tall: if tall > 0.0 && tall.is_finite() { tall } else { 0.0 }, at: place, was_at: place } }
+
+/// Plays a clip that repeats, on the whole body. Call it in every step: the same one goes on, another fades in. Of several
+/// calls in one step the last one counts, whichever they are.
+pub fn Actor.play(mut a: Actor, clip: str) { note(mut a.clips, clip) ; a.body.ask(clip, false, false) }
+/// Like `play`, but keeps up with the ground covered in `step`. From `orc model`: heights a second, seconds in a
+/// round and the second one foot lands. Pick the same foot for all clips. With height 0 give metres a second.
+pub fn Actor.stride(mut a: Actor, clip: str, goes: f32, long: f32, land: f32) {
+    let speed = goes.to_f64() * (if a.tall > 0.0 { a.tall.to_f64() } else { 1.0 })
+    if !(speed > 0.000001 && speed.is_finite() && long > 0.000001 && long.is_finite() && land >= 0.0 && land <= long) { a.play(clip) ; return }
+    note(mut a.clips, clip)
+    let stride = Stride { speed, long: long.to_f64(), land: land.to_f64() }
+    a.body.wish = .Some(Wish { clip: clip.clone(), once: false, anew: false, stride: .Some(stride) })
+}
+/// Plays a clip one time, and stays at its end. Call it in every step as long as it should be seen; after a pause it begins anew.
+pub fn Actor.play_once(mut a: Actor, clip: str) { note(mut a.clips, clip) ; a.body.ask(clip, true, false) }
+/// The same from the beginning, also while it plays: only in the step in which it begins.
+pub fn Actor.again(mut a: Actor, clip: str) { note(mut a.clips, clip) ; a.body.ask(clip, true, true) }
+/// Plays a clip one time by the game's own count of steps: `a.act("Slam", g.since)`, in every step of the act. 0 begins it anew, also in the middle of
+/// itself, and so does a count that is smaller than the last one; the same count again holds it. At step 30 it shows what the clip has at half a
+/// second, so a blow that hits in step 30 is seen to hit. With `pace` 0.5 it goes half as fast, for the same blow from somebody larger.
+pub fn Actor.act(mut a: Actor, clip: str, step: u32) {
+    note(mut a.clips, clip)
+    a.body.wish = .Some(Wish { clip: clip.clone(), once: true, count: .Some(step), rate: paced(a.pace).to_f64(), anew: false })
+}
+/// Stands as a clip has it at one moment, for a file that has no clip for standing: `stay("Walk", 0.85)`, a second at which both feet are down.
+/// Call it in every step, as `play`; the clip before fades into it.
+pub fn Actor.stay(mut a: Actor, clip: str, seconds: f32) {
+    note(mut a.clips, clip)
+    a.body.wish = .Some(Wish { clip: clip.clone(), once: true, still: .Some(second(seconds)), anew: false })
+}
+/// The same halfway between two seconds, for a walk that always has a foot in the air: between the step of the one leg and that of the other both hang
+/// down. `orc model` names the two.
+pub fn Actor.stay_between(mut a: Actor, clip: str, one: f32, other: f32) {
+    note(mut a.clips, clip)
+    a.body.wish = .Some(Wish { clip: clip.clone(), once: true, still: .Some(second(one)), other: .Some(second(other)), anew: false })
+}
+priv fn second(x: f32) -> f64 { if x > 0.0 && x.is_finite() { x.to_f64() } else { 0.0 } }
+/// Whether the clip that `play` or `play_once` plays has passed one of these seconds of it in the last `step`, for the sound of its feet:
+/// `if g.fox.passes("Walk", 0.71, [0.13, 0.6]) { s.play(.Step, ..) }`, after `g.fox.step`. `long` is how long the clip is. `orc model` tells both; the
+/// game doesn't know the file. Never of a clip that is fading away.
+pub fn Actor.passes(a: Actor, clip: str, long: f32, seconds: [f32]) -> bool { a.body.passes(clip, long, seconds) }
+/// Like `passes`, for a clip playing on a joint via `play_on` or `play_on_once`:
+/// `if g.man.passes_on("arm.R", "Reload", 1.2, [1.2]) { g.ammo = 6 }`. Fires on the exact step each second is crossed and never after `stop_on`.
+pub fn Actor.passes_on(a: Actor, joint: str, clip: str, long: f32, seconds: [f32]) -> bool {
+    let .Some(k) = a.limbs.view_of().find_index { l => l.joint == joint } else { return false }
+    if a.limbs[k].goes { return false }
+    a.limbs[k].voices.passes(clip, long, seconds)
+}
+/// Whether a one-shot body clip (`play_once` / `again`) has reached `long` seconds. Stays true while it is held at its end;
+/// for an action that should happen once, use `passes(clip, long, [long])`.
+pub fn Actor.done_once(a: Actor, clip: str, long: f32) -> bool { a.body.done_once(clip, long) }
+/// Whether a one-shot limb clip (`play_on_once`) on `joint` has reached `long` seconds. Stays true until restarted, replaced on
+/// that joint, or ended with `stop_on`; for a one-time action such as refilling ammo or playing a sound, use `passes_on(joint, clip, long, [long])`.
+pub fn Actor.done_on_once(a: Actor, joint: str, clip: str, long: f32) -> bool {
+    let .Some(k) = a.limbs.view_of().find_index { l => l.joint == joint } else { return false }
+    if a.limbs[k].goes { return false }
+    a.limbs[k].voices.done_once(clip, long)
+}
+priv fn Voices.passes(v: Voices, clip: str, long: f32, seconds: [f32]) -> bool {
+    let n = v.all.len()
+    if n == 0 { return false }
+    let o = v.all[n - 1]
+    if o.clip != clip || o.still.is_some() || !(o.at > o.was_at) { return false }
+    for t in seconds {
+        if !t.is_finite() { continue }
+        let (was, now) = (o.was_at - t.to_f64(), o.at - t.to_f64())
+        if o.once { if (was < 0.0 || o.was_at == 0.0 && was == 0.0) && now >= 0.0 { return true } } else if long > 0.0 && long.is_finite() {
+            if (now / long.to_f64()).floor() > (was / long.to_f64()).floor() { return true }
+        }
+    }
+    false
+}
+priv fn Voices.done_once(v: Voices, clip: str, long: f32) -> bool {
+    let n = v.all.len()
+    if n == 0 || !(long > 0.0 && long.is_finite()) { return false }
+    let o = v.all[n - 1]
+    o.clip == clip && o.once && o.still.is_none() && o.at >= long.to_f64()
+}
+/// Sets a morph target's weight by its name in the file: a smile, closed eyes. 0 is rest, 1 is full (clamped to -4..4);
+/// stays until changed or `clear_shape`. When set for the first time it starts at full weight from that step on; later
+/// changes glide smoothly between steps. Of several calls for the same name in one step the last one counts.
+pub fn Actor.shape(mut a: Actor, name: str, weight: f32) {
+    note(mut a.shapes, name)
+    let w = if weight.is_finite() { weight.clamp(-4.0, 4.0) } else { weight }
+    if a.morphs.view_of().find_index({ m => m.name == name }) is .Some(k) {
+        a.morphs[k].to = w
+        if a.morphs[k].fresh { a.morphs[k].was = w ; a.morphs[k].now = w }
+        return
+    }
+    if a.morphs.len() >= MOST_NAMES { a.too_many_morphs = true ; return }
+    a.morphs.push(Morph { name: name.clone(), was: w, now: w, to: w })
+}
+/// Releases a morph target back to the clips or rest pose, from the next step on.
+pub fn Actor.clear_shape(mut a: Actor, name: str) {
+    note(mut a.shapes, name)
+    a.morphs.retain { m => m.name != name }
+}
+/// Plays a clip that repeats only on a joint and all that hangs on it, over what the rest does. It stays until `stop_on`.
+pub fn Actor.play_on(mut a: Actor, joint: str, clip: str) { a.lay_on(joint, clip, false) }
+/// The same one time; it goes by itself at the clip's end. A single call is enough, and after a pause another call begins it anew.
+pub fn Actor.play_on_once(mut a: Actor, joint: str, clip: str) { a.lay_on(joint, clip, true) }
+pub fn Actor.stop_on(mut a: Actor, joint: str) { note(mut a.joints, joint) ; for i in 0..a.limbs.len() { if a.limbs[i].joint == joint { a.limbs[i].goes = true ; a.limbs[i].voices.wish = .None } } }
+
+/// Names are few; who makes new ones without end isn't followed for ever.
+priv const MOST_NAMES: u64 = 64
+fn note(mut names: Vec<str>, name: str) { if names.len() < MOST_NAMES && !names.contains(name) { names.push(name.clone()) } }
+priv fn Actor.lay_on(mut a: Actor, joint: str, clip: str, once: bool) {
+    note(mut a.joints, joint)
+    note(mut a.clips, clip)
+    let k = a.limbs.view_of().find_index { l => l.joint == joint } ?? a.limbs.len()
+    if k == a.limbs.len() { a.limbs.push(Limb { joint: joint.clone(), voices: Voices {} }) }
+    a.limbs[k].goes = false
+    a.limbs[k].voices.ask(clip, once, false)
+}
+
+/// Turns a joint's front towards a place: a neck, a head. It comes softly, lets go when the place is behind its back, and stays on it until
+/// `look_away`. Call it again when the place moves.
+pub fn Actor.look(mut a: Actor, joint: str, place: Vec3) {
+    a.aim(joint, .None, place)
+}
+/// Turns a limb towards a place in the world. The hand points that way, as far out as the clip has it.
+/// Call again when the place moves, or `stop_point("shoulder.R")` to let go.
+pub fn Actor.point(mut a: Actor, joint: str, tip: str, place: Vec3) {
+    note(mut a.joints, tip)
+    a.aim(joint, .Some(tip.clone()), place)
+}
+pub fn Actor.stop_point(mut a: Actor, joint: str) { a.look_away(joint) }
+priv fn Actor.aim(mut a: Actor, joint: str, tip: Option<str>, place: Vec3) {
+    note(mut a.joints, joint)
+    if !place.is_finite() { return }
+    let k = a.looks.view_of().find_index { l => l.joint == joint } ?? a.looks.len()
+    if k == a.looks.len() {
+        let (yaw, tilt, far) = around(place.minus(a.eyes()))
+        a.looks.push(Glance { joint: joint.clone(), yaw, tilt, far, was: place, now: place, to: place })
+    }
+    a.looks[k].tip = tip.clone()
+    a.looks[k].to = place
+    a.looks[k].goes = false
+}
+pub fn Actor.look_away(mut a: Actor, joint: str) { note(mut a.joints, joint) ; for i in 0..a.looks.len() { if a.looks[i].joint == joint { a.looks[i].goes = true } } }
+/// About where its eyes are. Only so that a look swings round it and not through it.
+priv fn Actor.eyes(a: Actor) -> Vec3 { a.at.plus(UP.times(if a.tall > 0.0 { a.tall * 0.85 } else { 1.0 })) }
+priv fn around(way: Vec3) -> (f32, f32, f32) {
+    let far = way.length()
+    if far < 0.0001 { return (0.0, 0.0, 0.0001) }
+    (yaw_of(way), std.f32.asin((way.y / far).clamp(-1.0, 1.0)), far)
+}
+
+/// Somewhere else at once: after a fall, at the start of a round. The way of the very next step it takes at once too; if that has none, it turns to the next one as ever.
+pub fn Actor.jump_to(mut a: Actor, place: Vec3) {
+    a.at = place
+    a.was_at = place
+    a.fresh = true
+    a.print = .None
+    a.last_print = .None
+}
+
+/// One step on, after everything else: where its feet are, and which way it goes. Up and down in the way don't count, and with none it stays
+/// turned as it is.
+pub fn Actor.step(mut a: Actor, place: Vec3, way: Vec3) {
+    let dt = STEP
+    a.was_at = if a.fresh { place } else { a.at }
+    let ground = place.minus(a.was_at).level().length()
+    a.at = place
+    a.was_yaw = a.yaw
+    let flat = way.level()
+    if flat.is_finite() && flat.length() > 0.000001 {
+        let to = yaw_of(flat)
+        a.yaw = if a.fresh || !(a.nimble > 0.0) { to } else { turn_towards(a.yaw, to, a.nimble * dt) }
+        // no larger from round to round
+        if a.yaw.abs() > std.f32.TAU { let whole = std.f32.TAU * (a.yaw / std.f32.TAU).trunc() ; a.yaw -= whole ; a.was_yaw -= whole }
+        if a.fresh { a.was_yaw = a.yaw }
+    }
+    let put = a.fresh
+    a.step_grips(put)
+    a.fresh = false
+    let share: f32 = if a.fade > 0.0 { dt / a.fade } else { 1.0 }
+    a.body.step(share, paced(a.pace), 1.0, if ground.is_finite() { ground.to_f64() } else { 0.0 })
+    a.land()
+    for i in 0..a.limbs.len() {
+        a.limbs[i].voices.step(share, 1.0, 0.0, 0.0)
+        a.limbs[i].was_shows = a.limbs[i].shows
+        a.limbs[i].shows = (a.limbs[i].shows + (if a.limbs[i].goes { -share } else { share })).clamp(0.0, 1.0)
+    }
+    a.limbs.retain { l => !(l.goes && l.shows <= 0.0 && l.was_shows <= 0.0) }
+    let (eyes, ahead) = (a.eyes(), way_of(a.yaw, 0.0))
+    for i in 0..a.looks.len() {
+        // a place that is none leaves the looks where they were
+        if !eyes.is_finite() { break }
+        let l = a.looks[i].clone()
+        let way = l.to.minus(eyes)
+        let behind = l.tip.is_none() && ahead.dot(way.unit()) < BEHIND
+        // while nothing of it is seen it is there at once, and so after a jump; else it goes a part of the way that is left. Behind the back it follows
+        // no more, or it would go through the head from one shoulder to the other
+        let k: f32 = if l.much <= 0.0 || put { 1.0 } else if behind { 0.0 } else { 0.16 }
+        if l.tip.is_none() && k > 0.0 {
+            let (yaw, tilt, far) = around(way)
+            // all of the way is said as it is, without a sum that rounds
+            if k >= 1.0 { l.yaw = yaw ; l.tilt = tilt ; l.far = far } else {
+                l.yaw = turn_between(0.0, l.yaw + turn_between(l.yaw, yaw) * k)
+                l.tilt += (tilt - l.tilt) * k
+                l.far += (far - l.far) * k
+            }
+        }
+        l.now = if l.tip.is_some() { l.to } else { eyes.plus(way_of(l.yaw, l.tilt).times(l.far)) }
+        l.was = if l.much <= 0.0 || put { l.now } else { a.looks[i].now }
+        l.was_much = l.much
+        l.much = (l.much + (if l.goes || behind { -LOOKS } else { LOOKS })).clamp(0.0, 1.0)
+        a.looks[i] = move l
+    }
+    a.looks.retain { l => !(l.goes && l.much <= 0.0 && l.was_much <= 0.0) }
+    for i in 0..a.morphs.len() {
+        a.morphs[i].was = if a.morphs[i].fresh { a.morphs[i].to } else { a.morphs[i].now }
+        a.morphs[i].now = a.morphs[i].to
+        a.morphs[i].fresh = false
+    }
+}
+priv fn paced(pace: f32) -> f32 { if pace >= 0.0 && pace < 1000.0 { pace } else if pace < 0.0 { 0.0 } else { 1.0 } }
+/// A look comes and goes in a quarter of a second. Further round than 130 degrees nobody looks: the cosine.
+const LOOKS: f32 = 0.0666667
+priv const BEHIND: f32 = -0.6428
+
+priv const MOST_VOICES: u64 = 6
+priv fn Voices.ask(mut v: Voices, clip: str, once: bool, anew: bool) {
+    // `again` and then `play_once` for the same clip in one step is still again
+    let again = if v.wish is .Some(w) { w.anew && w.once == once && w.clip == clip } else { false }
+    v.wish = .Some(Wish { clip: clip.clone(), once, anew: anew || again })
+}
+/// Takes the wish of this step. `first`: the share of a clip that comes where nothing is yet.
+priv fn Voices.settle(mut v: Voices, first: f32) {
+    let paused = v.paused
+    v.paused = v.wish.is_none()
+    let .Some(w) = v.wish.clone() else { return }
+    v.wish = .None
+    let n = v.all.len()
+    if w.count is .Some(step) {
+        if n > 0 && v.all[n - 1].clip == w.clip && v.all[n - 1].count is .Some(last) && step > 0 && step >= last {
+            v.all[n - 1].count = .Some(step)
+            v.all[n - 1].rate = w.rate
+            v.all[n - 1].due += (step - last).to_f64() * STEP.to_f64() * w.rate
+            return
+        }
+    } else if n > 0 && v.all[n - 1].count.is_none() && v.all[n - 1].clip == w.clip && v.all[n - 1].once == w.once && v.all[n - 1].still == w.still && v.all[n - 1].other == w.other && !w.anew && !(w.once && paused && w.still is .None) { v.all[n - 1].stride = w.stride ; return }
+    let begins = w.still ?? (if w.count is .Some(step) { step.to_f64() * STEP.to_f64() * w.rate } else { 0.0 })
+    let voice = Voice { clip: w.clip.clone(), once: w.once, count: w.count, rate: w.rate, due: begins, still: w.still, other: w.other, at: begins, was_at: begins, share: 0.0, was_share: 0.0 }
+    if n == 0 { voice.share = first ; voice.was_share = first }
+    // a gait or a stance that is still fading away comes back as it is
+    if !w.once || w.still.is_some() { if v.all.view_of().find_index({ o => o.clip == w.clip && o.once == w.once && o.still == w.still && o.other == w.other }) is .Some(k) { voice = v.all[k].clone() ; let _ = v.all.remove(k) catch { _ => return } } }
+    voice.stride = w.stride
+    v.all.push(move voice)
+    if v.all.len() > MOST_VOICES {
+        // the smallest goes, and the others take what it had
+        let (k, had) = (0u64, 0.0f32)
+        for o in v.all { had += o.share }
+        for i in 0..v.all.len() - 1 { if v.all[i].share < v.all[k].share { k = i } }
+        let _ = v.all.remove(k) catch { _ => return }
+        let has: f32 = 0.0
+        for o in v.all { has += o.share }
+        if has > 0.0 { for i in 0..v.all.len() { v.all[i].share = v.all[i].share * had / has } }
+    }
+}
+priv fn Voices.step(mut v: Voices, more: f32, pace: f32, first: f32, ground: f64) {
+    v.settle(first)
+    let n = v.all.len()
+    if n == 0 { return }
+    // away with those whose last bit was seen in the step before; the newest may have nothing yet
+    let newest = v.all[n - 1].clone()
+    v.all.truncate(n - 1)
+    v.all.retain { o => o.share > 0.0 }
+    v.all.push(move newest)
+    n = v.all.len()
+    let was = v.all[n - 1].share
+    let now: f32 = if was + more > 0.9999 { 1.0 } else { was + more }
+    let (metres, weight) = (0.0f64, 0.0f64)
+    for i in 0..n {
+        v.all[i].was_share = v.all[i].share
+        v.all[i].share = if i == n - 1 { now } else if was < 1.0 { v.all[i].share * (1.0 - now) / (1.0 - was) } else { 0.0 }
+        if v.all[i].stride is .Some(s) {
+            // The length of a round changes through a fade. Take its mean over this step.
+            let w = (v.all[i].was_share + v.all[i].share).to_f64()
+            metres += w * s.long * s.speed
+            weight += w
+        }
+    }
+    let rounds = if metres > 0.0 { ground * weight / metres } else { 0.0 }
+    let phase: Option<f64> = .None
+    for i in 0..n {
+        v.all[i].was_at = v.all[i].at
+        if v.all[i].stride is .Some(s) {
+            // Count from the same footfall, even if the two files start on opposite feet.
+            if phase is .Some(p) {
+                let t = p + s.land / s.long
+                let turns = (v.all[i].at / s.long - t).round()
+                v.all[i].was_at = (if t + turns < 0.0 { t - t.floor() } else { t + turns }) * s.long
+            } else {
+                phase = .Some((v.all[i].at - s.land) / s.long)
+            }
+            v.all[i].at = v.all[i].was_at + rounds * s.long
+        } else if v.all[i].count.is_some() {
+            // the newest is where the game's count is; one that fades away goes on by itself
+            v.all[i].at = if i == n - 1 { v.all[i].due } else { v.all[i].at + STEP.to_f64() * v.all[i].rate }
+        } else if v.all[i].still is .None { v.all[i].at += STEP.to_f64() * (if v.all[i].once { 1.0 } else { pace.to_f64() }) }
+    }
+}
+
+// --- for whoever paints it ---
+
+/// The moment a foot came down, kept by the actor so even the first picture after a turn has its print.
+pub struct Print { pub at: Vec3, pub yaw: f32, pub clips: Vec<SeenClip>, pub much: f32 = 1.0 }
+
+priv fn Actor.land(mut a: Actor) {
+    a.last_print = .None
+    for v in a.body.all {
+        let .Some(s) = v.stride else { continue }
+        // A left and a right step in each round. Take the pose right at the crossing.
+        let was = (v.was_at - s.land) * 2.0 / s.long
+        let now = (v.at - s.land) * 2.0 / s.long
+        if now.floor() > was.floor() || a.print.is_none() {
+            let k: f32 = if now.floor() > was.floor() { ((now.floor() - was) / (now - was)).to_f32() } else { 0.0 }
+            a.landed = k
+            a.last_print = move std.mem.replace(mut a.print, .None)
+            a.print = .Some(Print { at: a.was_at.mix(a.at, k), yaw: a.was_yaw + turn_between(a.was_yaw, a.yaw) * k, clips: a.body.seen(k, 1.0) })
+        }
+        return
+    }
+    a.print = .None
+}
+
+pub fn Actor.footprint(a: Actor, between: f32) -> Option<Print> {
+    if a.print.is_none() { return .None }
+    let k = if between.is_finite() { between.clamp(0.0, 1.0) } else { 1.0 }
+    let .Some(p) = (if k < a.landed && a.last_print.is_some() { a.last_print.clone() } else { a.print.clone() }) else { return .None }
+    let (share, left) = (0.0f32, 0.0f32)
+    for v in a.body.all {
+        let .Some(s) = v.stride else { continue }
+        share += mid(v.was_share, v.share, k)
+        let phase = (v.was_at + (v.at - v.was_at) * k.to_f64() - s.land) * 2.0 / s.long
+        left = (1.0 - (phase - phase.floor())).to_f32()
+    }
+    p.much = share * (left * 6.0).clamp(0.0, 1.0)
+    .Some(move p)
+}
+
+pub struct SeenClip { pub clip: str, pub at: f64, pub share: f32, pub once: bool }
+pub struct SeenLimb { pub joint: str, pub clips: Vec<SeenClip>, pub shows: f32 }
+pub struct SeenLook { pub joint: str, pub tip: Option<str> = .None, pub to: Vec3, pub much: f32 }
+pub struct SeenMorph { pub name: str, pub weight: f32 }
+/// What an actor does at one moment between two steps.
+pub struct Seen { pub file: str, pub tall: f32, pub at: Vec3, pub yaw: f32, pub clips: Vec<SeenClip>, pub limbs: Vec<SeenLimb>, pub looks: Vec<SeenLook>, pub reaches: Vec<SeenReach> = [], pub floors: Vec<Solid> = [], pub slopes: Vec<Slope> = [], pub morphs: Vec<SeenMorph> = [], pub fade: f32 }
+/// All the names it was asked for so far: `figure.Body.lacks_names` and `lacks_morphs` tell of the first that the file doesn't have.
+pub fn Actor.clip_names(a: Actor) -> [str] from { a } { a.clips.view_of() }
+pub fn Actor.joint_names(a: Actor) -> [str] from { a } { a.joints.view_of() }
+pub fn Actor.morph_names(a: Actor) -> Vec<str> {
+    let out: Vec<str> = [n.clone() for n in a.shapes]
+    for m in a.morphs { if !out.contains(m.name) { out.push(m.name.clone()) } }
+    out
+}
+
+pub fn Actor.seen(a: Actor, between: f32) -> Seen {
+    let k = if between.is_finite() { between.clamp(0.0, 1.0) } else { 1.0 }
+    Seen {
+        file: a.file.clone(), tall: a.tall, at: a.was_at.mix(a.at, k), yaw: a.was_yaw + turn_between(a.was_yaw, a.yaw) * k, clips: a.body.seen(k, 1.0), fade: a.fade
+        limbs: [SeenLimb { joint: l.joint.clone(), clips: l.voices.seen(k, 0.0), shows: mid(l.was_shows, l.shows, k) } for l in a.limbs]
+        looks: [SeenLook { joint: l.joint.clone(), tip: l.tip.clone(), to: l.was.mix(l.now, k), much: mid(l.was_much, l.much, k) } for l in a.looks]
+        reaches: [SeenReach { root: r.root.clone(), tip: r.tip.clone(), on: r.on.clone(), pole: r.pole, to: r.was.mix(r.now, k), much: mid(r.was_much, r.much, k) } for r in a.grips if !r.tip.is_empty()]
+        floors: a.floors.clone()
+        slopes: a.slopes.clone()
+        morphs: [SeenMorph { name: m.name.clone(), weight: mid(m.was, m.now, k) } for m in a.morphs]
+    }
+}
+priv fn mid(a: f32, b: f32, k: f32) -> f32 { a + (b - a) * k }
+priv fn Voices.seen(v: Voices, k: f32, first: f32) -> Vec<SeenClip> {
+    // drawn before its first step
+    if v.all.is_empty() { if v.wish is .Some(w) { let out: Vec<SeenClip> = [] ; tell(mut out, w.clip, w.still ?? 0.0, w.other, first, w.once) ; return out } }
+    let out: Vec<SeenClip> = []
+    for o in v.all { tell(mut out, o.clip, o.was_at + (o.at - o.was_at) * k.to_f64(), o.other, mid(o.was_share, o.share, k), o.once) }
+    out
+}
+priv fn tell(mut out: Vec<SeenClip>, clip: str, at: f64, other: Option<f64>, share: f32, once: bool) {
+    let .Some(also) = other else { out.push(SeenClip { clip: clip.clone(), at, share, once }) ; return }
+    for t in [at, also] { out.push(SeenClip { clip: clip.clone(), at: t, share: share * 0.5, once }) }
+}
+/// What can't be drawn in it, in the words of `check.blood`, or nothing.
+pub fn Actor.odd(a: Actor) -> str {
+    if a.bad_ground { return "needs finite ground and at most four slopes pointing up" }
+    for r in a.grips {
+        if !r.to.is_finite() || !r.now.is_finite() || !r.was.is_finite() { return "reaches for a place that is infinite or no number" }
+        if r.pole is .Some(p) { if !p.is_finite() { return "bends towards a direction that is infinite or no number" } }
+    }
+    if !(a.at.is_finite() && a.was_at.is_finite()) { return "stands at a place that is infinite or no number" }
+    if !a.glow.is_finite() { return "has a `glow` that is infinite or no number" }
+    if !a.front.is_finite() || a.front.level().length() < 0.001 { return "has a `front` that points nowhere on the ground" }
+    if a.too_many_morphs { return "has more than $MOST_NAMES shapes at once" }
+    for m in a.morphs { if !(m.was.is_finite() && m.now.is_finite() && m.to.is_finite()) { return "has a shape \"${m.name}\" whose weight is infinite or no number" } }
+    ""
+}
+
+/// For the light behind a blade. Keep the place, turn and blend of now, and walk the newest clip back at this step's speed.
+/// Stop at its start, even if the same clip was playing before it.
+pub fn Actor.before(a: Actor, seconds: f32) -> Actor {
+    let b = a.clone()
+    let n = a.body.all.len()
+    if n == 0 || !(seconds > 0.0 && seconds.is_finite()) { return b }
+    let v = a.body.all[n - 1]
+    let back = (v.at - v.was_at).max(0.0) * seconds.to_f64() / STEP.to_f64()
+    b.body.all[n - 1].at = (v.at - back).max(0.0)
+    b.body.all[n - 1].was_at = (v.was_at - back).max(0.0)
+    b
+}

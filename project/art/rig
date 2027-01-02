@@ -1,0 +1,344 @@
+priv fn beamtarget(t:f32)->bloodshot.V3 {
+ let push=smooth(t,104,113)
+ p(-.32+.49*sin(3*t)-3.59*push,6+.46*sin(t*3)-1.33*push,.38*sin(2*t))
+}
+priv fn ink()->bloodshot.Material3D {coat(.009,.006,.026)}
+priv fn ice()->bloodshot.Material3D {glow(.025,2.25,6)}
+priv fn acid()->bloodshot.Material3D {glow(.19,4,.038)}
+priv fn ruby()->bloodshot.Material3D {coat(.76,.012,.049)}
+priv fn gold()->bloodshot.Material3D {shine(.99,.43,.026)}
+priv fn white()->bloodshot.Material3D {coat(.97,.94,.81)}
+priv fn joint(a:bloodshot.V3,b:bloodshot.V3,pole:bloodshot.V3,l:f32)->bloodshot.V3 {
+ let v=b.sub(a).unit()
+ a.lerp(b,.5).add(v.cross(pole).cross(v).unit().mul(std.f32.sqrt(std.f32.max(.001,l*l-a.distance_sq(b)*.25))))
+}
+priv fn red()->bloodshot.Material3D {glow(5,.018,.122)}
+priv fn sun()->bloodshot.Material3D {glow(6,2.75,.24)}
+priv fn steel()->bloodshot.Material3D {shine(.31,.48,.65)}
+priv fn pink()->bloodshot.Material3D {glow(6,.036,1.7)}
+priv fn star(c:Cast,mut s:bloodshot.Scene3D,h:bloodshot.Transform3D,r:f32,m:bloodshot.Material3D){
+ for i in 0..4 {
+ let a=i.to_f32()*1.571
+ spike(h.point(p(0,0,0)),h.point(p(r*sin(a),1.4*r*cos(a),0)),.26*r,m)
+ }}
+priv fn actor(c:Cast,mut s:bloodshot.Scene3D,h:bloodshot.Transform3D,k:u64,t:f32,say:f32,tilt:f32,gaze:f32,anger:f32,light:f32,grin:f32,closed:f32,crossed:f32,hit:f32,alt:f32,hammer:f32,knee:f32,fly:f32,cyber:f32) {
+ let a=k==0u64
+ let b=k==1u64
+ let w=k==2u64
+ let skin=if a {coat(.97,.506,.284)} else {if b {coat(.122,.119,.17)} else {coat(.214,.32,.51)}}
+ let trim=if a {gold()} else {if b {ruby()} else {pink()}}
+ let hair=if a {coat(.62,.026,.011)} else {ink()}
+ let cloth=if w {ink()} else {if a {ruby()} else {coat(.29,.003,.027)}}
+ let bulk=if w {.68} else {if b {1.26} else {1}}
+ let down=if a {pulse(t,44.8,81,.6)+pulse(t,155.2,168,.78)} else {0}
+ let lead=if a {1-smooth(t,3.95,4.95)} else {0}
+ let wound=if a {pulse(t,45.5,53,.3)+pulse(t,58,168,.45)} else {if b {smooth(t,133,133.27)} else {0}}
+ let sob=if a {pulse(t,63,79.48,1.59)+pulse(t,154,168,1)} else {0}
+ let stunnedcal=if a {pulse(t,38.43,42.11,.21)+.81*pulse(t,107.73,112.91,.45)} else {0}
+ let peace=if a {pulse(t,77.62,82.68,.89)} else {0}
+ let gasp=if a {1.12*pulse(t,42,43.62,.37)+1.28*pulse(t,154,166,.4)+.83*stunnedcal+.62*pulse(t,77.2,79.54,.53)} else {0}
+ let brace=if a {pulse(t,85,115.5,1)} else {0}
+ let load=if a {pulse(t,28.67,30,.5)+pulse(t,136.4,137,.24)+pulse(t,139.27,140,.32)} else {0}
+ let breath=.026*sin(t*3.6)+sob*.019*sin(t*10)
+ let battle=pulse(t,28.37,39.42,.59)+pulse(t,136.23,140.68,.42)
+ let twist=if a {.29*sin(t*8)*battle*(1-hit-alt)} else {0}
+ let effort=if a {pulse(t,86,115,.49)} else {0}
+ let stress=if a {pulse(t,8,15,1.69)+pulse(t,38.45,41.19,.81)} else {if b {pulse(t,17,21,1.64)+pulse(t,59,74,2.3)} else {pulse(t,187,199,1.8)}}
+ let stagger=if b {.62*pulse(t,137,140,.09)*sin(25.133*(t-137))+pulse(t,122,122.78,.14)-pulse(t,124,124.93,.15)+pulse(t,133,133.78,.19)} else {0}
+ let slump=if a {pulse(t,154,155.75,.56)*.36+ .49*pulse(t,80,83,.62)+.72*pulse(t,127,132.48,.76)} else {0}
+ let bend=if a {.66*pulse(t,127.2,132.53,.62)+.48*pulse(t,81.68,83.81,.78)+.39*pulse(t,154.51,155.71,.56)} else {0}
+ let stunned=if b {pulse(t,114.47,126.6,.19)} else {0}
+ let cry=stress*say
+ let strike=if b {pulse(t,41.08,42.75,.29)} else {0}
+ let smash=if b {pulse(t,41.72,42.76,.19)} else {0}
+ let limp=if a {pulse(t,42.1,45.65,.31)} else {0}
+ let dive=if b {pulse(t,140.64,150.16,.62)} else {0}
+ let spine=h.compose(at(0,1.78-bend,0).yaw(.315*(alt-hit)+.053*sin(2*t)+.53*load+.19*stagger+twist+.24*stress*sin(3*t)+.31*stunned*sin(8*t)).pitch(-.28*strike+.54*smash+.045*anger+breath*.5+slump-.18*brace-.38*stagger+.181*stress*sin(2.9*t)-.19*cry+.21*stunned*sin(17*t)+.067*effort*sin(4*t)))
+ let head=spine.compose(at(0,1.81+breath,.052-.012*down).yaw(gaze).pitch(.38*strike-.36*smash+tilt*(1-.91*down)+.048*down-.12*stunnedcal-.19*cry-.24*stunned*sin(12*t)))
+ let eyes=(1-closed)*(1-.87*limp*smooth(t,43.14,43.53))*(1-pulse(t,78.07,79.36,.37))*(1-pulse(sin(3*t),.981,1.045,.018)*(1-stunnedcal)*(1-peace))*(1+.44*stunnedcal+.14*peace)
+ let flame=if a {sun()} else {if w {pink()} else {red()}}
+ s.instance(c.body,spine.scaled(1.23*bulk,1.16,.78),ink())
+ if a {s.set_instance_name("audit_torso")}
+ orb(h,0,1.77-bend,0,.49*bulk,.314,.354,ink())
+ orb(spine,0,1.28,0,.239,.35,.24,skin)
+ if a {s.set_instance_name("audit_hero")} else {s.set_instance_name("audit_enemy")}
+ s.instance(c.face,head.scaled(if w {.707} else {.822},.84,.76),skin)
+ if a {s.set_instance_name("audit_head")} else {s.set_instance_name("audit_villain")}
+ if b && t>137 {
+ for k in 0..8 {
+ let g=k.to_f32()
+ if t>137+g*.31 {
+ let v=spine.point(p(.54*cos(g*4),.72+.43*sin(g*2),.433))
+ let q=v.add(p(.154*sin(g*4),-.22,.032))
+ link(v,q,.026,ink())
+ link(q,q.add(p(.121,-.07,.01)),.018,sun())
+ }}}
+ if wound>.1 {
+ for l in 0..3 {
+ let f=l.to_f32()
+ let v=head.compose(at(-.256,-.066-.036*f,.326).yaw(-.53))
+ link(v.point(p(-.073,.019,.039)),v.point(p(.053-.021*f,-.029,.051)),.009,coat(.262,.013,.021))
+ }
+ if sob>.06 {
+ let u=smooth(t,69,78)+smooth(t,159,166)
+ let v=head.compose(at(.225,-.038,.36).yaw(.52))
+ orb(v,0,-.031,.052,.014,.014+.017*sob,.013,glow(.51,.98,1.73))
+ link(v.point(p(0,-.028,.046)),v.point(p(.081+.046*u,-.051-.043*u,.017)),.009,glow(.42,.73,1.3))
+ }}
+ if a {
+ orb(head,0,-.327,.148,.347,.226,.268,hair)
+ for j in 0..7 {
+ let f=j.to_f32()-.3*10
+ spike(head.point(p(.077*f,-.354,.356-.009*f*f)),head.point(p(.084*f,-.612+.025*f*f,.232)),.079,hair)
+ }}
+ if !w {
+ for i in 0..8 {
+ let f=i.to_f32()
+ let hairbase=head.point(p(0,.35-.006*f*f,.29-.088*f))
+ let hairtip=head.point(p(.05*sin(f),if a {.862-.009*f*f} else {.689-.006*f*f},.12-.113*f))
+ spike(p(hairbase.x,std.f32.max(.316,hairbase.y),hairbase.z),p(hairtip.x,std.f32.max(.292,hairtip.y),hairtip.z),if a {.223} else {.146},hair)
+ }}
+ orb(head,0,-.073,.426,.058,.097,.067,skin)
+ let lip=head.compose(at(0,-.229-.034*say+.018*gasp*sin(t*10),.395))
+ orb(lip,0,0,0,.147+.05*grin+.041*say,.019+.111*say+.036*stunnedcal+.029*gasp*(1+sin(10*t)),.026,if b && t<133 {ruby()} else {ink()})
+ if say>.11 || grin>.36 {orb(lip,0,.011,.019,.128+.04*grin,.008+.033*say+.011*grin,.014,white())}
+ for j in 0..2 {
+ let d=j.to_f32()*2-1
+ let side=j==1u64 && cyber>0
+ let eye=head.compose(at(.184*d,.057,.391).yaw(.42*d))
+ if (a || b) && t>=87 && t<114.54 {
+ let dst=beamtarget(t)
+ let source=eye.point(p(0,0,.084))
+ let merge=head.point(p(0,.057,.467)).lerp(dst,.22)
+ let length=smooth(t,87,88)
+ let end=source.lerp(merge,ui.clamp01(length/.22))
+ ray(source,end,if a {.082} else {.089},flame,t)
+ bead(source,if a {.094} else {.099},flame)
+ if j==0u64 && length>.22 {
+ let width=if a {.149+.024*sin(24*t)} else {.116+.19*smooth(t,104,113)}
+ ray(merge,merge.lerp(dst,(length-.22)/.78),width,flame,t)
+ }}
+ if a && t>=148 && t<153 {
+ let origin=eye.point(p(0,0,.084))
+ bead(origin,.031+.104*smooth(t,148,149),sun())
+ if t>=149 {ray(origin,h.point(p(0,4.16,.23)),.113,sun(),t)}
+ }
+ let brow=spin(eye,d*(.09+.39*anger-.31*sob))
+ orb(head,.438*d,0,0,.075,.128,.081,skin)
+ if side {
+ orb(head,.218,.034,.188,.254,.456,.29,steel())
+ box(eye,0,0,.097,.306,.173,.06,ink())
+ orb(eye,0,0,.138,.083,.083,.026,ice())
+ } else {
+ orb(brow,0,0,.018,.166,.017+.083*eyes,.037,ink())
+ if eyes>.1 {
+ orb(brow,0,0,.027,.15,.079*eyes,.04,if light>.2 {flame} else {if w {glow(.001,3,.001)} else {if b {glow(3,2.46,3)} else {white()}}})
+ if b && t>146.31 && t<150.12 {
+ let fear=pulse(t,146.31,150.12,.21)
+ if fear>.06 {orb(eye,0,-.019,.079,.036* fear,.051*fear,.019,ink())}
+ }
+ if a && light<.21 {
+ if t>=69 && t<78.15 {
+ let rage=pulse(t,69,78.15,.58)
+ if rage>.03 {orb(eye,0,0,.056,.079*rage,.073*rage,.031,red())}
+ }
+ orb(eye,.04*sin(2*t+gaze)-.013*sob+.016*stunnedcal*sin(t*26),.023*stunnedcal,.062,.045-.027*stunnedcal,(.065-.038*stunnedcal)*eyes,.019,ink())
+ orb(eye,.019,.028,.079,.017,.017,.011,ice())
+ }}
+ orb(brow,0,.114-.038*anger+.049*sob*d*(1-peace)+.038*stress*sin(7*t)+.064*stunnedcal+.03*peace,.017,.203,.037,.047,hair)
+ if light>.2 {orb(eye,0,0,.084,.15*light,.047*light,.049,flame)}
+ }
+ link(lip.point(p(.094*d,0,0)),lip.point(p(d*(.155+.05*grin),.062*grin,-.035)),.017,if b && t<133 {ruby()} else {ink()})
+ if a {link(head.point(p(.391*d,.107,.151)),head.point(p(.297*d,-.297,.25)),.075,hair)}
+ if w {
+ for i in 0..5 {
+ let f=i.to_f32()
+ let v=head.point(p(.35*d,.35-.126*f,-.184))
+ let q=head.point(p(d*(.43+.171*f),.94-.202*f,-.11))
+ spike(v,q,.185,ink())
+ spike(q.lerp(v,.33),head.point(p(d*(.26+.311*f),1.56-.245*f,.116)),.102,ruby())
+ }
+ }
+ let armor=if w {shine(.048,.028,.089)} else {ruby()}
+ orb(spine,.313*d*bulk,1.002+breath,.204,.356*bulk,.292,.237,armor)
+ for l in 0..3 {
+ let u=l.to_f32()
+ orb(spine,d*.185*bulk,.32+.184*u,.264,.195*bulk,.121,.114,if b {ink()} else {armor})
+ }
+ for l in 0..3 {
+ let y=l.to_f32()*.059
+ link(spine.point(p(0,.833+y,.451)),spine.point(p(.517*d*bulk,1.052+y,.406)),.024,trim)
+ }
+ link(spine.point(p(0,-.087,.361)),spine.point(p(.424*d*bulk,.109,.218)),.064,trim)
+ spike(spine.point(p(.371*d,1.2,-.14)),spine.point(p(.864*d,1.89,-.45)),.276,ruby())
+ let swept=if b {pulse(t,29,39,.41)+pulse(t,136,141,.39)+dive*.93} else {0}
+ let floorpose=if a {pulse(t,44.68,83.69,.82)+pulse(t,155,168,.85)} else {0}
+ let drag=if a {smooth(t,41.51,41.94)*(1-smooth(t,46.31,47.21))} else {0}
+ let prev=spine.point(p(.334*d,1.236,-.25-.286*drag))
+ if cyber<.5 {
+ for l in 1..8 {
+ let f=l.to_f32()/7
+ let v=spine.point(p(d*(.33+.61*f+.21*f*sin(6*t-f*5))+.17*f*sin(t*4-4*f),1.26-f*(2.78-2.28*fly+3.65*lead+1.16*swept)+.13*f*sin(t*5-f*3),-.259-f*(.891+1.75*fly-1.82*lead-1.71*swept)*(1-floorpose)+.123*sin(t*4-f*4)*f))
+ if drag>.001 {
+ let span=1*d
+ let hem=f
+ let gust=smooth(t,42.39,44.23)*(1-smooth(t,45.13,45.94))
+ let sweep=hem*hem*gust
+ let wide=.341+.72*hem+.16*hem*sin(t*6-hem*4)+sweep*(1.21+.09*sin(t*8-hem*5))
+ let billow=smooth(hem,0,.29)
+ let edge=smooth(span*span,.39,1)
+ let stream=1.235-hem*2.83+sweep*(.28+edge*1.41)+.085*hem*sin(t*6-hem*4)
+ let back=-.536-.183*billow-hem*(.42+.119*sin(t*5-hem*4+span*3))+.07*sin(span*11)*hem
+ let air=spine.point(p(wide*span,stream,back+sweep*edge*1.24*smooth(hem,.67,1)))
+ v=v.lerp(air,drag)
+ }
+ 
+ if a && t>=41.9 && t<46.35 {
+ for strip in 0..32 {
+ let g=strip.to_f32()/31
+ let vv=spine.point(p(d*(.33+.61*f+.21*f*sin(6*t-f*5))*g+.17*f*sin(t*4-4*f),1.26-f*(2.78-2.28*fly+3.65*lead+1.16*swept)+.13*f*sin(t*5-f*3),-.259-f*(.891+1.75*fly-1.82*lead-1.71*swept)*(1-floorpose)+.123*sin(t*4-f*4)*f-.082*sin(g*11)))
+ if drag>.001 {
+ let span=g*d
+ let hem=f
+ let gust=smooth(t,42.39,44.23)*(1-smooth(t,45.13,45.94))
+ let sweep=hem*hem*gust
+ let wide=.341+.72*hem+.16*hem*sin(t*6-hem*4)+sweep*(1.21+.09*sin(t*8-hem*5))
+ let billow=smooth(hem,0,.29)
+ let edge=smooth(span*span,.39,1)
+ let stream=1.235-hem*2.83+sweep*(.28+edge*1.41)+.085*hem*sin(t*6-hem*4)
+ let back=-.536-.183*billow-hem*(.42+.119*sin(t*5-hem*4+span*3))+.07*sin(span*11)*hem
+ let air=spine.point(p(wide*span,stream,back+sweep*edge*1.24*smooth(hem,.67,1)))
+ vv=vv.lerp(air,drag)
+ }
+ let e=f-.142857
+ let pp=spine.point(p(d*(.33+.61*e+.21*e*sin(6*t-e*5))*g+.17*e*sin(t*4-4*e),1.26-e*(2.78-2.28*fly+3.65*lead+1.16*swept)+.13*e*sin(t*5-e*3),-.259-e*(.891+1.75*fly-1.82*lead-1.71*swept)*(1-floorpose)+.123*sin(t*4-e*4)*e-.082*sin(g*11)))
+ if drag>.001 {
+ let span=g*d
+ let hem=e
+ let gust=smooth(t,42.39,44.23)*(1-smooth(t,45.13,45.94))
+ let sweep=hem*hem*gust
+ let wide=.341+.72*hem+.16*hem*sin(t*6-hem*4)+sweep*(1.21+.09*sin(t*8-hem*5))
+ let billow=smooth(hem,0,.29)
+ let edge=smooth(span*span,.39,1)
+ let stream=1.235-hem*2.83+sweep*(.28+edge*1.41)+.085*hem*sin(t*6-hem*4)
+ let back=-.536-.183*billow-hem*(.42+.119*sin(t*5-hem*4+span*3))+.07*sin(span*11)*hem
+ let air=spine.point(p(wide*span,stream,back+sweep*edge*1.24*smooth(hem,.67,1)))
+ pp=pp.lerp(air,drag)
+ }
+ let pa=p(pp.x,std.f32.max(.163-.053*drag,pp.y),pp.z)
+ let va=p(vv.x,std.f32.max(.163-.053*drag,vv.y),vv.z)
+ if pa.distance_sq(va)>.0001 {rod(pa,va,.107-.054*smooth(t,45.32,45.5),if strip>=30u64 {trim} else {cloth}); s.set_instance_name("audit_cape")}
+ if w && strip==3u64 {bead(vv.add(p(0,0,.11)),.026,pink())}
+ }
+ } else {
+ for strip in 0..7 {
+ let g=strip.to_f32()/6
+ let vv=spine.point(p(d*(.33+.61*f+.21*f*sin(6*t-f*5))*g+.17*f*sin(t*4-4*f),1.26-f*(2.78-2.28*fly+3.65*lead+1.16*swept)+.13*f*sin(t*5-f*3),-.259-f*(.891+1.75*fly-1.82*lead-1.71*swept)*(1-floorpose)+.123*sin(t*4-f*4)*f-.082*sin(g*11)))
+ if drag>.001 {
+ let span=g*d
+ let hem=f
+ let gust=smooth(t,42.39,44.23)*(1-smooth(t,45.13,45.94))
+ let sweep=hem*hem*gust
+ let wide=.341+.72*hem+.16*hem*sin(t*6-hem*4)+sweep*(1.21+.09*sin(t*8-hem*5))
+ let billow=smooth(hem,0,.29)
+ let edge=smooth(span*span,.39,1)
+ let stream=1.235-hem*2.83+sweep*(.28+edge*1.41)+.085*hem*sin(t*6-hem*4)
+ let back=-.536-.183*billow-hem*(.42+.119*sin(t*5-hem*4+span*3))+.07*sin(span*11)*hem
+ let air=spine.point(p(wide*span,stream,back+sweep*edge*1.24*smooth(hem,.67,1)))
+ vv=vv.lerp(air,drag)
+ }
+ let e=f-.142857
+ let pp=spine.point(p(d*(.33+.61*e+.21*e*sin(6*t-e*5))*g+.17*e*sin(t*4-4*e),1.26-e*(2.78-2.28*fly+3.65*lead+1.16*swept)+.13*e*sin(t*5-e*3),-.259-e*(.891+1.75*fly-1.82*lead-1.71*swept)*(1-floorpose)+.123*sin(t*4-e*4)*e-.082*sin(g*11)))
+ if drag>.001 {
+ let span=g*d
+ let hem=e
+ let gust=smooth(t,42.39,44.23)*(1-smooth(t,45.13,45.94))
+ let sweep=hem*hem*gust
+ let wide=.341+.72*hem+.16*hem*sin(t*6-hem*4)+sweep*(1.21+.09*sin(t*8-hem*5))
+ let billow=smooth(hem,0,.29)
+ let edge=smooth(span*span,.39,1)
+ let stream=1.235-hem*2.83+sweep*(.28+edge*1.41)+.085*hem*sin(t*6-hem*4)
+ let back=-.536-.183*billow-hem*(.42+.119*sin(t*5-hem*4+span*3))+.07*sin(span*11)*hem
+ let air=spine.point(p(wide*span,stream,back+sweep*edge*1.24*smooth(hem,.67,1)))
+ pp=pp.lerp(air,drag)
+ }
+ let pa=p(pp.x,std.f32.max(.163-.053*drag,pp.y),pp.z)
+ let va=p(vv.x,std.f32.max(.163-.053*drag,vv.y),vv.z)
+ if pa.distance_sq(va)>.0001 {rod(pa,va,.119,if strip==6u64 {trim} else {cloth})}
+ if w && strip==3u64 {bead(vv.add(p(0,0,.11)),.026,pink())}
+ }
+ }
+ if a && t>=41.9 && t<46.35 {prev=p(prev.x,std.f32.max(.11,prev.y),prev.z)
+ v=p(v.x,std.f32.max(.11,v.y),v.z)}
+ if prev.distance_sq(v)>.001 && prev.y>.07 && v.y>.07 {link(prev,v,.039,trim)}
+ prev=v
+ }}
+ let sh=spine.point(p(.695*d*bulk,1.06+breath,0))
+ let punch=if j==0u64 {hit} else {alt}
+ let hand=spine.point(p(d*(.77*bulk+.129*sin(3*t+d)),.015+.07*sin(t*2+d),.28+.12*anger-.74*knee)).lerp(spine.point(p(-d*.255,.813+.122*d,.669)),crossed).lerp(spine.point(p(.393*d,.98+.168*d,1.293)),punch).lerp(spine.point(p(.254*d,2.155,.294)),ui.clamp01(hammer)).lerp(spine.point(p(.252*d,.95,.91)),smooth(hammer,1,2))
+ let reach=if j==0u64 {lead} else {0}
+ hand=hand.lerp(spine.point(p(-.49,2.381,.37)),reach)
+ hand=hand.lerp(spine.point(p(.86*d,1.1+.23*d,.76)),brace*(.78+.14*sin(4*t+d)))
+ hand=hand.lerp(spine.point(p(.83*d,.931,-.39)),load*(1-punch))
+ hand=hand.lerp(spine.point(p(d*1.04,.19,.088)),sob*.89)
+ hand=hand.lerp(spine.point(p(.62*d,.4,.87)),slump)
+ hand=hand.lerp(h.point(p(d*.784,.236,1.04)),bend*1.23)
+ let guardmix=ui.clamp01(battle*(1-punch))
+ hand=hand.lerp(spine.point(p(.683*d,.919+.21*sin(t*8+d),.7-.34*cos(t*8+d))),guardmix*.87)
+ hand=hand.lerp(spine.point(p(d*.827,1.011+.47*sin(2.72*t+d),.64+.32*cos(2.72*t+d))),stress*(1-crossed)*(.31+.3*d))
+ if b {
+ let thrown=pulse(t,133,153,.25)
+ hand=hand.lerp(spine.point(p(1.64*d,1.26+.74*sin(6*t+d+9*(t-137)*pulse(t,136.94,140.53,.15)),.42*sin(4*t))),thrown)
+ }
+ if b {
+ hand=hand.lerp(spine.point(p(1.66*d,1.14+.75*sin(7*t+d),-.53+.32*sin(t*11+d))),stunned)
+ hand=hand.lerp(spine.point(p(1.39*d,1.56+.37*d,.73)),pulse(t,94,97.7,.74))
+ }
+ if w {hand=hand.lerp(spine.point(p(.98*d,1.6+.31*d,.73)),pulse(t,187.9,191.6,.34))}
+ if a {hand=hand.lerp(spine.point(p(.88*d,1.47,.857)),pulse(t,12,15.4,.53))}
+ hand=hand.lerp(spine.point(p(.83*d,.49+.23*d,.69)),stunnedcal)
+ hand=hand.lerp(spine.point(p(1.19*d,.29,.11)),peace)
+ if b && t>=41.26 && t<42.91 {
+ let u=smooth(t,41.68,41.917)
+ let grip=h.point(p(.251*d,3.97,-.175)).lerp(p(.05,16.28,-.251*d),u).add(p(-.91*sin(u*3.14159),.32*sin(u*3.14159)-.54*smooth(t,42.04,42.46),0))
+ hand=hand.lerp(grip,pulse(t,41.26,42.91,.21))
+ }
+ hand=hand.lerp(spine.point(p(d*(1.39+.13*sin(2*t+d)),.16+.26*d,.32+.18*sin(4*t+d))),limp)
+ hand=hand.lerp(spine.point(p(d*1.58,1.31+.49*d,-.58+.14*sin(3*t+d))),dive)
+ let elbow=joint(sh,hand,h.point(p(d,-.79,-.7)).sub(h.point(p(0,0,0))),.675)
+ bead(sh,.298*bulk,if b {skin} else {armor})
+ link(sh,elbow,.199*bulk,if b {skin} else {ink()})
+ link(elbow,hand,.186*bulk,cloth)
+ rod(elbow.lerp(hand,.64),elbow.lerp(hand,.85),.211*bulk,trim)
+ if b && hammer>.06 && (t<41.62 || t>41.79 && t<41.87) {
+ bead(hand,.263*bulk,red())
+ for k in 0..3 {
+ let q=k.to_f32()
+ ring(bloodshot.Transform3D.at(hand).pitch(q+t*5),.37+.06*q,pink())
+ }}
+ bead(hand,.198*bulk,if w {skin} else {ruby()})
+ for l in 0..4 {
+ let f=l.to_f32()
+ let v=hand.add(spine.point(p(.069*(f-1.5),0,.131)).sub(spine.point(p(0,0,0))))
+ link(v,v.add(p(.02*d,if w {-.379-.05*sin(t+f)} else {-.101},.048)),.048,if w {ink()} else {cloth})
+ }
+ let hip=h.point(p(.247*d,1.68-bend,0))
+ let lift=if j==0u64 {knee} else {0}
+ let bendleg=battle*(.5+.5*sin(7*t+d*1.5))
+ let foot=p(d*(.387+.205*fly+.149*brace),.184+fly*(.28+.129*d)+.517*bendleg,-.03-fly*(.49+d*.153)+.38*d*brace-.253*bendleg).lerp(p(-.29,1.04,.413),lift)
+ foot=foot.lerp(p(.31*d,.34+.21*d,.39+.23*d),limp)
+ foot=foot.lerp(p(.58*d,.28+.2*d,-.55-.19*d),dive)
+ let ankle=h.point(foot)
+ let leg=joint(hip,ankle,h.point(p(.29*d,.17+.081*lift,1)).sub(h.point(p(0,0,0))),.768)
+ leg=leg.lerp(h.point(p(-.22,1.72,.75)),lift)
+ link(hip,leg,.211*bulk,ink())
+ link(leg,ankle,.164*bulk,cloth)
+ bead(leg,.192*bulk,trim)
+ orb(h,foot.x,foot.y-.034,foot.z+.112,.198,.142,.326,ruby())
+ if a {s.set_instance_name("audit_boot")}
+ }
+ if a {s.set_instance_name("audit_boot")}
+ star(spine.compose(at(0,1.01,.474)),.174,if w {pink()} else {if b {red()} else {sun()}})
+ s.set_instance_name("audit_fx")
+ if w {star(spine.compose(at(0,.391,.406)),.127,pink())}
+}

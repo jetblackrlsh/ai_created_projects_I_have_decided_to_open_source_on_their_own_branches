@@ -1,0 +1,164 @@
+[
+  {
+    "src": "../../../../outputs/Another-World-Freefall-Cut-v2.mp4",
+    "out": "chapter0.mp4",
+    "start": 0,
+    "end": 378,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "15.750000",
+          "nb_frames": "378"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "15.750000",
+          "nb_frames": "740"
+        }
+      ],
+      "format": {
+        "duration": "15.750000"
+      }
+    }
+  },
+  {
+    "src": "../../../../outputs/Another-World-Freefall-Cut-v2.mp4",
+    "out": "chapter1.mp4",
+    "start": 378,
+    "end": 825,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "18.625000",
+          "nb_frames": "447"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "18.625000",
+          "nb_frames": "875"
+        }
+      ],
+      "format": {
+        "duration": "18.625000"
+      }
+    }
+  },
+  {
+    "src": "../../../../outputs/Another-World-Freefall-Cut-v2.mp4",
+    "out": "chapter2.mp4",
+    "start": 825,
+    "end": 2232,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "58.625000",
+          "nb_frames": "1407"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "58.625000",
+          "nb_frames": "2750"
+        }
+      ],
+      "format": {
+        "duration": "58.625000"
+      }
+    }
+  },
+  {
+    "src": "../../../../outputs/Another-World-Freefall-Cut-v2.mp4",
+    "out": "chapter3.mp4",
+    "start": 2232,
+    "end": 3072,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "35.000000",
+          "nb_frames": "840"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "35.000000",
+          "nb_frames": "1642"
+        }
+      ],
+      "format": {
+        "duration": "35.000000"
+      }
+    }
+  },
+  {
+    "src": "../../../../outputs/Another-World-Freefall-Cut-v2.mp4",
+    "out": "chapter4.mp4",
+    "start": 3072,
+    "end": 3696,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "26.000000",
+          "nb_frames": "624"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "26.000000",
+          "nb_frames": "1220"
+        }
+      ],
+      "format": {
+        "duration": "26.000000"
+      }
+    }
+  },
+  {
+    "src": "../../../../outputs/Another-World-Freefall-Cut-v2.mp4",
+    "out": "chapter5.mp4",
+    "start": 3696,
+    "end": 5280,
+    "measured": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_type": "video",
+          "avg_frame_rate": "24/1",
+          "duration": "66.000000",
+          "nb_frames": "1584"
+        },
+        {
+          "codec_type": "audio",
+          "avg_frame_rate": "0/0",
+          "duration": "66.000000",
+          "nb_frames": "3095"
+        }
+      ],
+      "format": {
+        "duration": "66.000000"
+      }
+    }
+  }
+]

@@ -1,0 +1,14 @@
+namespace game
+test "gate clears on either side at the boundary" {
+ assert safe(-0.82,-1.0)
+ assert safe(0.819,1.0)==false
+ assert safe(0.82,1.0)
+}
+test "beam aim follows the falling target" {
+ let g=Play {phase:150}
+ assert aligned(g)
+ g.x=0.861
+ assert aligned(g)==false
+ g.x=0.859
+ assert aligned(g)
+}

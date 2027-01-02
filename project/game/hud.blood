@@ -1,0 +1,59 @@
+namespace game
+fn hud(g:Play,mut w:kit.Words){
+ let ink=kit.rgb(0x0C1024)
+ let gold=kit.rgb(0xFFC555)
+ let red=kit.rgb(0xD72A46)
+ let white=kit.rgb(0xFFF9ED)
+ let ice=kit.rgb(0x63F4EC)
+ let n=g.stage
+ let score=g.score
+ let hp=g.hp
+ let boss=g.boss
+ let title=if n==0 {"THE SKY OF ETH-IN"} else if n==1 {"FUEL FOR HATRED"} else if n==2 {"FOUR VOICES"} else if n==3 {"BREAK HIS GUARD"} else {"ONE LAST SHOT"}
+ let info=if n==0 {"The monks turned on each other. Reach the Hater!"} else if n==1 {"Avenge Raiya. Watch what your anger does to him."} else if n==2 {"His slam broke you. Hold out for the monks' love."} else if n==3 {"Love hurt him. Your knee can break his guard."} else {"Catch him in your beam before he falls."}
+ let control=if n==0 {"LEFT / RIGHT    FLY TO THE BLUE LIGHT"} else if n==1 {"TAP LEFT THEN RIGHT    /    FOUR HITS"} else if n==2 {"HOLD SPACE + CALL LEFT OR RIGHT"} else if n==3 {"HOLD SPACE / RELEASE AT FULL / L R x8"} else {"HOLD SPACE / MOVE / RELEASE ON BLUE"}
+ if g.state==.Menu || g.state==.Won {
+  let win=g.state==.Won
+  w.box(.Top,0.0,3.0,46.0,4.7,0.0,red)
+  w.text(.Top,0.0,3.78,2.7,white,if win {"SHARA AWAITS"} else {"MAGNIFICENT MAN"})
+  let big=if win {"ETH-IN SAVED"} else {"ANOTHER WORLD"}
+  w.text(.Top,0.0,9.4,8.2,ink,big)
+  w.text(.Top,0.0,8.7,8.2,gold,big)
+  w.text(.Top,0.0,18.4,3.1,white,if win {"${score}   /   TO BE CONTINUED"} else {"O R C    /    B L O O D"})
+  w.box(.Top,0.0,77.0,77.0,7.1,0.0,ink)
+  w.text(.Top,0.0,78.2,3.48,gold,"ENTER   STORY      /      A   ARCADE")
+  return
+ }
+ if g.ready || g.state==.Lost {
+  let lost=g.state==.Lost
+  w.box(.Top,0.0,4.0,95.0,15.0,0.0,ink)
+  w.text(.Top,0.0,5.4,2.54,ice,if lost {"KNOCKOUT   /   RETRY"} else {"CHAPTER 0${n+1}    /    05"})
+  w.text(.Top,0.0,10.0,4.79,gold,title)
+  w.box(.Top,0.0,68.0,97.0,19.0,0.0,ink)
+  w.text(.Top,0.0,69.7,2.59,white,info)
+  w.text(.Top,0.0,74.5,3.15,ice,control)
+  w.text(.Top,0.0,80.1,3.7,gold,if lost {"ENTER   /   RETRY"} else {"ENTER   /   FIGHT"})
+  return
+ }
+ let hits=g.hits
+ let percent=g.charge
+ let wave=g.wave
+ let done=g.clear>0
+ let msg=if done {
+ if n==0 {"TARGET FOUND"} else if n==1 {"SPECIAL MAX / HE FED ON YOUR RAGE"} else if n==2 {"LOVE BROKE THROUGH / -1 HP"} else if n==3 {"GUARD BROKEN / LAUNCH"} else {"K.O."}
+ } else if n==0 {if g.flash>0 {"HIT"} else if wave%2==0 {"<   LEFT"} else {"RIGHT   >"}}
+ else if n==1 || n==3 && g.good {
+ if g.action>0 {if n==3 && g.phase<=55 {"KNEE STRIKE"} else if n==1 {"ABSORBED"} else {"HIT   ${hits} / 8"}}
+ else if hits%2==0 {"<   LEFT PUNCH"} else {"RIGHT PUNCH   >"}
+ } else if n==2 {if wave%2==0 {"HOLD SPACE   +   LEFT"} else {"HOLD SPACE   +   RIGHT"}}
+ else if n==3 {if percent>=64 {"RELEASE   /   KNEE"} else {"HOLD SPACE   /   CHARGE"}}
+ else if percent>=90 && aligned(g) {"RELEASE NOW"} else if !aligned(g) {if target(g)>g.x {"HOLD SPACE   +   RIGHT"} else {"HOLD SPACE   +   LEFT"}} else {"HOLD SPACE"}
+ let stat=if n==0 {"GATES   ${wave} / 5      ARMOR   ${hp}"} else if n==1 {"HP   3      HATRED   ${percent}%"} else if n==2 {"MONKS   ${wave} / 4"} else if n==3 {"HATER   ${boss} HP      COMBO   ${hits}"} else {"HATER   ${boss} HP      FINAL BEAM"}
+ w.box(.Top,0.0,2.2,88.0,8.2,0.0,ink)
+ w.text(.Top,0.0,3.64,3.29,white,stat)
+ let meter=if n==0 {g.phase.to_f32()/102.0} else if n==1 {percent.to_f32()/100.0} else if n==2 {percent.to_f32()/110.0} else if n==3 {if g.good {1.0-g.phase.to_f32()/475.0} else {percent.to_f32()/65.0}} else {percent.to_f32()/90.0}
+ let width=88.0*meter.clamp(0.0,1.0)
+ if width>0.1 {w.box(.Top,(width-88.0)*0.5,9.2,width,1.08,0.0,if n==1 {red} else {ice})}
+ w.box(.Top,0.0,76.0,82.0,7.4,0.0,ink)
+ w.text(.Top,0.0,77.1,3.56,if done || n==4 && aligned(g) {ice} else {gold},msg)
+}

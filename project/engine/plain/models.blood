@@ -1,0 +1,209 @@
+/// A .glb file as one mesh: every part where its node puts it, with its material written into its corners.
+namespace plain
+
+/// A part of a model that is one draw: corners as thing.wgsl reads them, 64 bytes each, and the indices.
+struct Piece { material: Option<u64>, glass: bool, both: bool, masked: bool, cuts: std.bytes.Bytes, corners: std.bytes.Bytes, indices: Vec<u32>, count: u32 }
+
+/// So many corners a buffer holds that every card takes: 256 MiB.
+const MOST_CORNERS: u64 = 4194304
+/// How many corners a file makes on the card: those of a mesh again for each node that has it.
+fn corners_in(m: model.Model) -> u64 {
+    let many: u64 = 0
+    for node in m.nodes {
+        let .Some(i) = node.mesh else { continue }
+        let parts: u64 = 0
+        for part in m.meshes[i].primitives { parts += part.vertex_count }
+        many += std.num.max(parts, m.meshes[i].verts.len() / model.VERT_FLOATS)
+    }
+    many
+}
+/// Why it can't be drawn, if it is too large. `what` begins the sentence. Ask before anything of it is on the card.
+fn too_large(m: model.Model, what: str) -> Option<str> {
+    let many = corners_in(m)
+    if many > MOST_CORNERS { .Some("$what is too large: it has $many corners, and a graphics card takes ${MOST_CORNERS} at most. Make it simpler: 15,000 triangles are enough for a hero.") } else { .None }
+}
+/// Everything without pictures in one piece, whatever its materials are, and one piece for each material with pictures.
+/// What one looks through is kept apart in the same way.
+fn pieces(m: model.Model) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    // parents come before their children
+    let places: Vec<model.Affine> = []
+    for node in m.nodes {
+        let own = node.rest.to_affine()
+        let place = if node.parent is .Some(up) { places[up].times(own) } else { own }
+        places.push(place)
+        let .Some(which) = node.mesh else { continue }
+        let mesh = m.meshes[which]
+        let mirrored = is_mirrored(place)
+        for part in mesh.primitives {
+            let shows: Option<u64> = if part.material is .Some(i) && has_pictures(m, i) { .Some(i) } else { .None }
+            let glass = if part.material is .Some(i) { m.materials[i].alpha == .Blend } else { false }
+            let both = if part.material is .Some(i) { m.materials[i].double_sided } else { false }
+            let cut = cut_of(m, part.material)
+            let k = out.view_of().find_index { p => p.material == shows && p.glass == glass && p.both == both && p.masked == cut.is_some() } ?? out.len()
+            if k == out.len() { out.push(Piece { material: shows, glass, both, masked: cut.is_some(), cuts: std.bytes.Bytes.new(), corners: std.bytes.Bytes.new(), indices: [], count: 0 }) }
+            let s = surface(m, part.material)
+            for v in part.first_vertex..part.first_vertex + part.vertex_count {
+                corner(mut out[k].corners, mesh, v, place, s, shows.is_some())
+                if cut is .Some(pair) { cut_corner(mut out[k].cuts, mesh, v, pair) }
+            }
+            for t in 0..part.index_count / 3 {
+                for e in 0..3u64 {
+                    // a mirrored part has its triangles the wrong way round
+                    let i = part.first_index + t * 3 + if mirrored { 2 - e } else { e }
+                    out[k].indices.push((mesh.indices[i].to_u64() - part.first_vertex).to_u32() + out[k].count)
+                }
+            }
+            out[k].count += part.vertex_count.to_u32()
+        }
+    }
+    out
+}
+/// Its pictures by their number in `images`: colour, normal, surface, glow.
+fn pictures_of(m: model.Model, material: u64) -> [Option<u64>; 4] {
+    let s = m.materials[material]
+    [image_of(m, s.base_texture), image_of(m, s.normal_texture), image_of(m, s.metal_rough_texture), image_of(m, s.emissive_texture)]
+}
+priv fn image_of(m: model.Model, t: Option<model.TextureUse>) -> Option<u64> { if t is .Some(u) { .Some(m.textures[u.texture].image) } else { .None } }
+fn has_pictures(m: model.Model, material: u64) -> bool { for p in pictures_of(m, material) { if p.is_some() { return true } } ; false }
+priv fn is_mirrored(p: model.Affine) -> bool {
+    kit.vec3(p.m[0], p.m[4], p.m[8]).dot(kit.vec3(p.m[1], p.m[5], p.m[9]).cross(kit.vec3(p.m[2], p.m[6], p.m[10]))) < 0.0
+}
+
+@derive(Copy)
+priv struct Surface { look: u32, color: [f32; 3], rough: f32, shine: [f32; 3], metal: f32 }
+priv fn surface(m: model.Model, material: Option<u64>) -> Surface {
+    let .Some(i) = material else { return Surface { look: 0, color: [1.0, 1.0, 1.0], rough: 0.6, shine: [0.0, 0.0, 0.0], metal: 0.0 } }
+    let s = m.materials[i]
+    Surface { look: if is_thin(s.name) { 14u32 } else { kit.Stuff.from_name(s.name).code() }, color: [s.base_color[0], s.base_color[1], s.base_color[2]], rough: s.roughness.clamp(0.0, 1.0), shine: s.emissive,
+        // below 0 it is glass, and this is how much of what is behind it is covered
+        metal: if s.alpha == .Blend { -s.base_color[3].clamp(0.02, 1.0) } else { s.metallic.clamp(0.0, 1.0) } }
+}
+/// Leaves one by one, by the material's name: `thin_leaves`, `Leaves thin.002`. The sun shines through them, and they get no picture of
+/// many leaves. `thin` by itself says nothing: somebody has a `thin_metal`. And it is a word of its own, not a part of `things_leaves`.
+fn is_thin(name: str) -> bool {
+    // small letters with a gap for everything else, and one before a capital that follows a small letter: `ThinLeaves` is two words
+    let low = " "
+    let small = false
+    for c in name.chars() {
+        let capital = c >= 65 && c <= 90
+        if capital && small { std.text.push_scalar(mut low, 32) }
+        small = c >= 97 && c <= 122 || c > 127
+        std.text.push_scalar(mut low, if capital { c + 32 } else if small { c } else { 32 })
+    }
+    std.text.push_scalar(mut low, 32)
+    low.contains(" thin ") && kit.Stuff.from_name(name) == .Leaves
+}
+/// How a corner moves in the wind, as a file without pictures says it: TEXCOORD_0 is how far it bends with the whole plant, and the
+/// number of its cluster with how loose it is behind the point; COLOR_0's fourth is 1 less how much it flutters.
+fn blown(u: f32, v: f32, a: f32) -> [f32; 4] {
+    if !(u.is_finite() && v.is_finite() && a.is_finite()) || v < 0.0 { return [0.0, 0.0, 0.0, 0.0] }
+    let cluster = v.floor()
+    [u, v - cluster, cluster, 1.0 - a]
+}
+/// Bend, loose, cluster, flutter in one number for wind.wgsl, below -4096. 0: it doesn't move.
+fn wind_mark(w: [f32; 4]) -> f32 {
+    if !(w[0].is_finite() && w[1].is_finite() && w[2].is_finite() && w[3].is_finite()) { return 0.0 }
+    let (bend, loose, flutter) = ((w[0].clamp(0.0, 1.0) * 127.0 + 0.5).to_u32(), (w[1].clamp(0.0, 1.0) * 63.0 + 0.5).to_u32(), (w[3].clamp(0.0, 1.0) * 15.0 + 0.5).to_u32())
+    if bend + loose + flutter == 0 { return 0.0 }
+    -4096.0 - (bend + loose * 128 + w[2].clamp(0.0, 1000000.0).to_u32() % 64 * 8192 + flutter * 524288).to_f32()
+}
+priv fn corner(mut b: std.bytes.Bytes, mesh: model.Mesh, k: u64, place: model.Affine, s: Surface, shows: bool) {
+    let v = k * model.VERT_FLOATS
+    let at = place.point(model.Vec3 { x: mesh.verts[v], y: mesh.verts[v + 1], z: mesh.verts[v + 2] })
+    let n = normal(place, [mesh.verts[v + 3], mesh.verts[v + 4], mesh.verts[v + 5]])
+    let paint: [f32; 3] = if mesh.colors.is_empty() { [1.0, 1.0, 1.0] } else { [mesh.colors[k * 4], mesh.colors[k * 4 + 1], mesh.colors[k * 4 + 2]] }
+    // without pictures there is room to say what it is made of, both below 0: thing.wgsl reads it
+    // and how the wind takes it, from two channels that mean nothing in a file without pictures
+    let (across, down) = if shows { (mesh.verts[v + 6], mesh.verts[v + 7]) } else {
+        let mark = wind_mark(blown(mesh.verts[v + 6], mesh.verts[v + 7], if mesh.colors.is_empty() { 1.0 } else { mesh.colors[k * 4 + 3] }))
+        (-1.0 - s.look.to_f32(), if mark < 0.0 { mark } else { -1.0f32 })
+    }
+    for x in [
+        at.x, at.y, at.z, n.x, n.y, n.z, across, down,
+        s.color[0] * paint[0], s.color[1] * paint[1], s.color[2] * paint[2], s.rough, s.shine[0], s.shine[1], s.shine[2], s.metal,
+    ] { b.push_u32_le(x.to_bits()) }
+}
+/// A normal is stretched the other way round than a place: across the two other sides.
+priv fn normal(p: model.Affine, n: [f32; 3]) -> kit.Vec3 {
+    let (a, b, c) = (kit.vec3(p.m[0], p.m[4], p.m[8]), kit.vec3(p.m[1], p.m[5], p.m[9]), kit.vec3(p.m[2], p.m[6], p.m[10]))
+    let v = b.cross(c).times(n[0]).plus(c.cross(a).times(n[1])).plus(a.cross(b).times(n[2]))
+    // a part that is mirrored has its sides the other way round
+    v.times(if a.dot(b.cross(c)) < 0.0 { -1.0 } else { 1.0 }).unit_or(kit.UP)
+}
+
+/// A light that a model has by itself: where the middle of the glowing part is, how much light it gives, and how far it
+/// lies from that middle.
+@derive(Copy)
+struct Shine { at: kit.Vec3, light: kit.Vec3, size: f32 }
+/// As thing.wgsl has it: a file says at most 1 for a light.
+priv const MADE_TO_SHINE: f32 = 4.0
+/// Into so many lights a large glowing part is divided: a ring of six metres is no point in its middle.
+priv const PARTS: u64 = 6
+/// A triangle that glows: its middle, its light, and how much it counts.
+@derive(Copy)
+priv struct Spark { at: kit.Vec3, light: kit.Vec3, weight: f32 }
+
+/// The lights of a model. None if nothing glows in it.
+fn shines_of(m: model.Model) -> Vec<Shine> {
+    let all = sparks_of(m)
+    if all.is_empty() { return [] }
+    let whole = together(all)
+    // a model as large as a world: its light can't be worked out, and it still glows itself
+    if !(whole.at.is_finite() && whole.light.is_finite() && whole.size.is_finite()) { return [] }
+    if whole.size < 0.5 { return [whole] }
+    // how far it goes along each axis
+    let along = kit.Vec3 {}
+    for s in all { let d = s.at.minus(whole.at) ; along = along.plus(d.stretched(d).times(s.weight)) }
+    // the two ways it goes furthest; a beam has only one
+    let ways: Vec<(f32, kit.Vec3)> = [(along.x, kit.vec3(1.0, 0.0, 0.0)), (along.y, kit.vec3(0.0, 1.0, 0.0)), (along.z, kit.vec3(0.0, 0.0, 1.0))]
+    ways.sort_by { (a: (f32, kit.Vec3), b: (f32, kit.Vec3)) -> std.Ordering => if a.0 > b.0 { .Less } else if a.0 < b.0 { .Greater } else { .Equal } }
+    let (far, first, second, narrow) = (0.001f32, ways[0].1, ways[1].1, ways[1].0 < ways[0].0 * 0.1)
+    for s in all { far = far.max(s.at.minus(whole.at).dot(first).abs()) }
+    let parts: Vec<Vec<Spark>> = []
+    for _ in 0..PARTS { parts.push([]) }
+    for s in all {
+        let d = s.at.minus(whole.at)
+        let share = if narrow { d.dot(first) / far * 0.5 + 0.5 } else { std.f32.atan2(d.dot(second), d.dot(first)) / std.f32.TAU + 0.5 }
+        parts[std.num.min((share * PARTS.to_f32()).max(0.0).to_u64(), PARTS - 1)].push(s)
+    }
+    [together(p) for p in parts if !p.is_empty()]
+}
+priv fn together(all: [Spark]) -> Shine {
+    let (middle, light, weight, spread) = (kit.Vec3 {}, kit.Vec3 {}, 0.0f32, 0.0f32)
+    for s in all { light = light.plus(s.light) ; middle = middle.plus(s.at.times(s.weight)) ; weight += s.weight }
+    let at = middle.times(1.0 / weight)
+    for s in all { let d = s.at.minus(at) ; spread += d.dot(d) * s.weight }
+    Shine { at, light, size: (spread / weight).sqrt() }
+}
+priv fn sparks_of(m: model.Model) -> Vec<Spark> {
+    let out: Vec<Spark> = []
+    let places: Vec<model.Affine> = []
+    for node in m.nodes {
+        let own = node.rest.to_affine()
+        let place = if node.parent is .Some(up) { places[up].times(own) } else { own }
+        places.push(place)
+        let .Some(which) = node.mesh else { continue }
+        let mesh = m.meshes[which]
+        for part in mesh.primitives {
+            let s = surface(m, part.material)
+            let strong = s.shine[0].max(s.shine[1]).max(s.shine[2])
+            // with a picture of what glows only little of it does
+            let share = if part.material is .Some(i) && m.materials[i].emissive_texture.is_some() { 0.1f32 } else { 1.0f32 }
+            if strong <= 0.0 { continue }
+            for t in 0..part.index_count / 3 {
+                let (a, b, c) = (spot(mesh, place, part.first_index + t * 3), spot(mesh, place, part.first_index + t * 3 + 1), spot(mesh, place, part.first_index + t * 3 + 2))
+                // seen from any side it is about a quarter of its surface
+                let area = b.minus(a).cross(c.minus(a)).length() * 0.5 * 0.25 * share
+                if !(area > 0.0 && area < 1.0e12) { continue }
+                out.push(Spark { at: a.plus(b).plus(c).times(1.0 / 3.0), light: kit.vec3(s.shine[0], s.shine[1], s.shine[2]).times(area * MADE_TO_SHINE), weight: area * strong })
+            }
+        }
+    }
+    out
+}
+priv fn spot(mesh: model.Mesh, place: model.Affine, index: u64) -> kit.Vec3 {
+    let v = mesh.indices[index].to_u64() * model.VERT_FLOATS
+    let p = place.point(model.Vec3 { x: mesh.verts[v], y: mesh.verts[v + 1], z: mesh.verts[v + 2] })
+    kit.vec3(p.x, p.y, p.z)
+}

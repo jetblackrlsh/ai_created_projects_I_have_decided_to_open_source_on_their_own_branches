@@ -1,0 +1,77 @@
+/// Directions through joints that may be stretched, squashed or mirrored: always by what is really drawn, never by turns alone.
+namespace figure
+
+/// The other way round for directions: an affine without its place. None for one that is squeezed flat.
+fn turned_back(a: model.Affine) -> Option<model.Affine> {
+    let m = a.m
+    let (x, y, z) = (m[5] * m[10] - m[6] * m[9], m[6] * m[8] - m[4] * m[10], m[4] * m[9] - m[5] * m[8])
+    let whole: f32 = m[0] * x + m[1] * y + m[2] * z
+    let long: f32 = m[0] * m[0] + m[1] * m[1] + m[2] * m[2] + m[4] * m[4] + m[5] * m[5] + m[6] * m[6] + m[8] * m[8] + m[9] * m[9] + m[10] * m[10]
+    // against its own size, so that a tiny model isn't taken for a flat one
+    if !(long > 1.0e-20 && long < 1.0e20 && whole.abs() > 0.000001 * long * long.sqrt()) { return .None }
+    let k: f32 = 1.0 / whole
+    .Some(model.Affine { m: [
+        x * k, (m[2] * m[9] - m[1] * m[10]) * k, (m[1] * m[6] - m[2] * m[5]) * k, 0.0,
+        y * k, (m[0] * m[10] - m[2] * m[8]) * k, (m[2] * m[4] - m[0] * m[6]) * k, 0.0,
+        z * k, (m[1] * m[8] - m[0] * m[9]) * k, (m[0] * m[5] - m[1] * m[4]) * k, 0.0,
+    ] })
+}
+/// A direction through it: without the place.
+fn along(a: model.Affine, d: model.Vec3) -> model.Vec3 {
+    model.Vec3 { x: a.m[0] * d.x + a.m[1] * d.y + a.m[2] * d.z, y: a.m[4] * d.x + a.m[5] * d.y + a.m[6] * d.z, z: a.m[8] * d.x + a.m[9] * d.y + a.m[10] * d.z }
+}
+fn spot_of(a: model.Affine) -> model.Vec3 { model.Vec3 { x: a.m[3], y: a.m[7], z: a.m[11] } }
+fn is_way(d: model.Vec3) -> bool { let l = d.dot(d) ; l > 1.0e-14 && l < 1.0e18 }
+
+/// What of it is only turning, about the place `at`: its z stays, its y as near as it can.
+fn upright(a: model.Affine, at: model.Vec3) -> model.Affine {
+    let (y, z) = (along(a, model.Vec3 { y: 1.0 }), along(a, model.Vec3 { z: 1.0 }))
+    let side = y.cross(z)
+    if !is_way(z) || !is_way(side) { return model.Trs { move_by: at }.to_affine() }
+    let (x, f) = (side.normalized(), z.normalized())
+    let u = f.cross(x)
+    model.Affine { m: [x.x, u.x, f.x, at.x, x.y, u.y, f.y, at.y, x.z, u.z, f.z, at.z] }
+}
+
+/// The shortest turn from one way to another; exactly behind, round `up` and not over the head.
+fn swing(from: model.Vec3, to: model.Vec3, up: model.Vec3) -> model.Quat {
+    if !is_way(from) || !is_way(to) { return model.Quat {} }
+    let (a, b) = (from.normalized(), to.normalized())
+    if a.dot(b) > -0.9999 { return model.arc(a, b) }
+    let axis = up.minus(a.times(up.dot(a)))
+    if !is_way(axis) { return model.arc(a, b) }
+    let n = axis.normalized()
+    model.Quat { x: n.x, y: n.y, z: n.z, w: 0.0 }
+}
+/// As a head does it: first round `up`, then up or down.
+fn glance(from: model.Vec3, to: model.Vec3, up: model.Vec3, most: f32) -> model.Quat {
+    if !is_way(from) || !is_way(to) || !is_way(up) { return model.Quat {} }
+    let (a, b, u) = (from.normalized(), to.normalized(), up.normalized())
+    let (flat_a, flat_b) = (a.minus(u.times(a.dot(u))), b.minus(u.times(b.dot(u))))
+    // who looks along the axis has no round
+    if flat_a.length() < 0.02 || flat_b.length() < 0.02 { return within(swing(a, b, u), most) }
+    let round = within(swing(flat_a, flat_b, u), most)
+    let now = round.turned(a)
+    let level = now.minus(u.times(now.dot(u))).normalized()
+    let tilt = within(swing(now, level.times(flat_b.length()).plus(u.times(b.dot(u))), u), most)
+    within(tilt.times(round).normalized(), most)
+}
+/// At most so many radians of a turn.
+fn within(q: model.Quat, most: f32) -> model.Quat {
+    let wide: f32 = 2.0 * model.acos(std.f32.min(q.w.abs(), 1.0))
+    if wide <= most { q } else { model.Quat {}.slerp(q, most / wide).normalized() }
+}
+/// A turn given in the axes of the model, as the joint's parent sees it. `above`: where the parent is.
+fn seen_from(above: model.Affine, by: model.Quat) -> model.Quat {
+    let (x, y0) = (along(above, model.Vec3 { x: 1.0 }), along(above, model.Vec3 { y: 1.0 }))
+    if !is_way(x) || !is_way(y0) { return by }
+    let a = x.normalized()
+    let side = y0.minus(a.times(y0.dot(a)))
+    if !is_way(side) { return by }
+    let b = side.normalized()
+    // a mirror turns every turn round
+    let c = if a.cross(b).dot(along(above, model.Vec3 { z: 1.0 })) < 0.0 { -1.0f32 } else { 1.0f32 }
+    let third = a.cross(b).times(c)
+    let axis = model.Vec3 { x: by.x, y: by.y, z: by.z }
+    model.Quat { x: axis.dot(a) * c, y: axis.dot(b) * c, z: axis.dot(third) * c, w: by.w }
+}
